@@ -60,8 +60,9 @@ Thumbs.db
 !tests/regression/*.xlsx
 !tests/regression/*.docx
 
-# Claude Code session state and agent worktrees; the operators' skill (.claude/skills/) is committed and ships.
-# The maintainers' subagents and commands (.claude/agents/, .claude/commands/) are committed but don't ship.
+# Claude Code session state and agent worktrees stay out. Committed: the skills (.claude/skills/; the operators'
+# skill ships, pr-backlog-triage doesn't) and the maintainers' subagents and commands (.claude/agents/,
+# .claude/commands/, not shipped; see tools/package.py).
 .claude/*
 !.claude/skills/
 !.claude/agents/

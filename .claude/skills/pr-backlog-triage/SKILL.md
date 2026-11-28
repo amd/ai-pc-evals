@@ -9,13 +9,15 @@ Dispatch one worktree-isolated subagent per open PR, in parallel, and repeat in 
 
 ## Each round starts from origin/main
 
+In your own checkout, on `main`, at the start of every round:
+
 ```bash
 git fetch origin main
 git log --oneline HEAD..origin/main | wc -l   # not 0: you are behind
 git merge --ff-only origin/main
 ```
 
-Do this at the start of every round, and in every subagent's worktree. A result from a stale checkout is false: a bug a merged PR already fixed, or a fix that looks broken because its test hasn't landed.
+In a subagent's worktree, on the PR's branch, test against today's main instead: `git fetch origin main`, then `git merge --no-edit origin/main`. Push that merge only if it resolved a conflict or a fix depends on it. A result from a stale checkout is false: a bug a merged PR already fixed, or a fix that looks broken because its test hasn't landed.
 
 ## What each subagent gets
 
