@@ -28,7 +28,7 @@ import evalversion  # noqa: E402
 
 #: Never shipped: development-only files.
 EXCLUDE_PREFIXES = ("tests/", ".github/", ".gitignore", ".gitattributes", "pytest.ini", "ruff.toml",
-                    "requirements-dev.txt", "CONTRIBUTING.md")
+                    "requirements-dev.txt", "CONTRIBUTING.md", "REVIEW.md")
 FIXED = (2026, 1, 1, 0, 0, 0)  # zip entry times: same commit, same bytes
 
 
