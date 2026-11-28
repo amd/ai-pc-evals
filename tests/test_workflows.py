@@ -15,6 +15,7 @@ WORKFLOWS = REPO / ".github" / "workflows"
 NOT_CHECKS = {
     "release.yml": "the release itself",
     "outside-prs.yml": "closes outside pull requests; checks nothing",
+    "dependency-review.yml": "reviews a pull request's dependency diff; a tag has none",
 }
 
 
