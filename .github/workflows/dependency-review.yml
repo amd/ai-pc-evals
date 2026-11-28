@@ -16,6 +16,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      # The action reports only "Forbidden" when the repository's dependency graph is off: say what to do instead.
+      - name: Check that the dependency graph is on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" --silent; then
+            echo "::error::The dependency graph is off for this repository, so dependencies can't be reviewed. An admin turns it on in Settings > Advanced Security > Dependency graph."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
