@@ -68,7 +68,16 @@ def test_the_operators_skill_ships_with_every_file_in_it(tmp_path, monkeypatch):
     z = package.build(tmp_path, "", files=[f for f in tracked if (package.REPO / f).is_file()])
     rel = {n.split("/", 1)[1] for n in zipfile.ZipFile(z).namelist()}
     assert set(on_disk) <= rel, sorted(set(on_disk) - rel)
-    assert not any(r.startswith(".claude/") and not r.startswith(".claude/skills/") for r in rel)
+    assert not any(r.startswith(".claude/") and not r.startswith(package.CLAUDE_SHIPPED) for r in rel)
+
+
+def test_the_answer_guard_ships_and_the_rest_of_dot_claude_does_not(tmp_path, monkeypatch):
+    # .claude/settings.json turns on tools/guard_answers.py for the Claude Code an eval PC operates the harness with.
+    assert ".claude/settings.json" in package.tracked_files(), ".gitignore must keep .claude/settings.json"
+    assert package.shipped([".claude/settings.json", "tools/guard_answers.py", "AGENTS.md"]) == [
+        ".claude/settings.json", "tools/guard_answers.py", "AGENTS.md"]
+    assert package.shipped([".claude/agents/reviewer.md", ".claude/commands/finalize.md",
+                            ".claude/settings.local.json", ".claude/scheduled_tasks.lock"]) == []
 
 
 def test_tag_must_match_version(tmp_path, monkeypatch):

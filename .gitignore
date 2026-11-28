@@ -60,9 +60,11 @@ Thumbs.db
 !tests/regression/*.xlsx
 !tests/regression/*.docx
 
-# Claude Code session state and agent worktrees; the operators' skill (.claude/skills/) is committed and ships.
+# Claude Code session state and agent worktrees; the operators' skill (.claude/skills/) and the settings that turn on
+# the answer guard (.claude/settings.json, tools/guard_answers.py) are committed and ship.
 .claude/*
 !.claude/skills/
+!.claude/settings.json
 
 # The assistant suite's documents are committed task inputs, whatever their type.
 !knowledgework/assistant/corpus/**

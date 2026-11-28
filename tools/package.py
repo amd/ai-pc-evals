@@ -29,6 +29,9 @@ import evalversion  # noqa: E402
 #: Never shipped: development-only files.
 EXCLUDE_PREFIXES = ("tests/", ".github/", ".gitignore", ".gitattributes", "pytest.ini", "ruff.toml",
                     "requirements-dev.txt", "CONTRIBUTING.md")
+#: What ships from .claude/: the operators' skill, and the settings that hold the answer guard (tools/guard_answers.py).
+#: Everything else there (agents and commands for working on the repo, session state) is development-only.
+CLAUDE_SHIPPED = (".claude/skills/", ".claude/settings.json")
 FIXED = (2026, 1, 1, 0, 0, 0)  # zip entry times: same commit, same bytes
 
 
@@ -38,7 +41,8 @@ def tracked_files(repo: Path = REPO) -> list[str]:
 
 
 def shipped(files: list[str]) -> list[str]:
-    return [f for f in files if not f.startswith(EXCLUDE_PREFIXES)]
+    return [f for f in files if not f.startswith(EXCLUDE_PREFIXES)
+            and (not f.startswith(".claude/") or f.startswith(CLAUDE_SHIPPED))]
 
 
 def build(out_dir: Path, tag: str = "", repo: Path = REPO, files: list[str] | None = None) -> Path:
