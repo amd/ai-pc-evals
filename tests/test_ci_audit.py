@@ -61,8 +61,8 @@ def test_a_finding_already_open_is_not_filed_again_and_duplicates_in_one_run_col
     lines = ci_audit.file_issues([FINDING, dict(FINDING, fix="other")], run=gh)
     assert not gh.created and all("already open" in line for line in lines)
     gh = FakeGh()
-    ci_audit.file_issues([FINDING, dict(FINDING, fix="other")], run=gh)
-    assert len(gh.created) == 1
+    lines = ci_audit.file_issues([FINDING, dict(FINDING, fix="other")], run=gh)
+    assert len(gh.created) == 1 and "twice in this reply" in lines[1]
 
 
 def test_the_limit_and_dry_run_file_nothing_extra():

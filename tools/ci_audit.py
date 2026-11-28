@@ -98,7 +98,7 @@ def open_keys(run: Callable[..., str] = gh) -> set:
 def file_issues(found: Sequence[Dict[str, Any]], run: Callable[..., str] = gh, dry_run: bool = False,
                 limit: int = DEFAULT_LIMIT) -> List[str]:
     """File an issue per new finding; return one summary line per finding."""
-    known = open_keys(run)
+    known, seen = open_keys(run), set()
     lines, filed = [], 0
     for f in found:
         k = key(f)
@@ -106,10 +106,13 @@ def file_issues(found: Sequence[Dict[str, Any]], run: Callable[..., str] = gh, d
         if k in known:
             lines.append(f"- already open: {new['title']}")
             continue
+        if k in seen:
+            lines.append(f"- same defect twice in this reply: {new['title']}")
+            continue
+        seen.add(k)
         if filed >= limit:
             lines.append(f"- over this run's limit of {limit}, next run: {new['title']}")
             continue
-        known.add(k)
         filed += 1
         if dry_run:
             lines.append(f"- would file: {new['title']}")
