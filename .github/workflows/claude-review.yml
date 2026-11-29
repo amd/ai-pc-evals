@@ -68,11 +68,12 @@ jobs:
           git diff "origin/$BASE...HEAD" -- . ':(exclude)secrets' > .claude-review/pr-diff.txt
           git diff --name-only "origin/$BASE...HEAD" -- . ':(exclude)secrets' > .claude-review/pr-files.txt
           # A re-review needs an earlier review to compare against; a push with none (the pull request was opened
-          # before this workflow, or the first review failed) gets a full review instead.
+          # before this workflow, or the first review failed) gets a full review instead. Only this workflow's own
+          # comments count: anyone can post one carrying the marker and steer the re-review.
           mode=full
           if [ "$ACTION" = "synchronize" ]; then
             gh pr view "$PR" --json comments \
-              --jq '[.comments[] | select(.body | contains("<!-- claude-review -->"))] | last | .body // empty' \
+              --jq '[.comments[] | select((.author.login | IN("github-actions", "github-actions[bot]")) and (.body | startswith("<!-- claude-review -->")))] | last | .body // empty' \
               > .claude-review/previous-review.md
             if [ -s .claude-review/previous-review.md ]; then
               mode=rereview
