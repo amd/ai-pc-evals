@@ -189,6 +189,26 @@ Without `--model` it checks the one model the server lists (for Lemonade, the on
 
 Without `--check-server`, a run with a command-line agent still reads the server's window once (no request to the model) and prints a warning when it is under 65,536 tokens; the run goes on. A task that then fails says the window was small in its error, since an agent may not: Hermes refuses to start a turn with only "Hermes couldn't confirm how this turn ended", and OpenCode stops without a word when the window fills.
 
+### Run on a schedule
+
+`tools/scheduled_eval.py` makes one unattended pass: it checks the setup (`keys.py check --deep`, `preflight.py`), runs one suite, grades it and records it into `scoreboard/<agent>.json`. A failed check stops it before any agent runs. With `--open-pr` it commits only that scoreboard file to a new branch made from `origin/main` and opens a pull request; it never commits to `main`. It prints a `warning:` line when the experiment passes fewer tasks than its last recorded run.
+
+```bash
+python tools/scheduled_eval.py --agent claude-code --model sonnet --suite smoke --machine "Ryzen AI Max+ 395" --dry-run
+```
+
+To run it every night, register it with Task Scheduler from a git checkout, in a cmd window, as the user who runs the evals:
+
+```bat
+schtasks /Create /TN "ai-pc-evals nightly" /SC DAILY /ST 02:17 /TR "cmd /c cd /d C:\ai-pc-evals && python tools\scheduled_eval.py --agent claude-code --model sonnet --suite everyday --machine \"My PC\" --open-pr >> C:\ai-pc-evals\scheduled.log 2>&1"
+```
+
+- `--open-pr` needs `gh` signed in on the PC, with push access to the repository.
+- The answers passphrase must be in that user's credential store (see the README's "Set up grading once"). For a separate agent user, set `KW_AGENT_USER` in the task's environment as for any run ([ISOLATION.md](ISOLATION.md)).
+- Run one suite at a time: don't schedule it over a run you start by hand.
+- The runner disables scheduled tasks an agent creates during a task; this one exists before the run, so it is left alone.
+- Not yet: a doc walkthrough, where one agent follows the README from a fresh release zip and a separate judge reads what happened.
+
 ## What each task needs
 
 Most tasks need only the basics above. These need more:
