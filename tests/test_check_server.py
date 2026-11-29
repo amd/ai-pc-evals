@@ -411,3 +411,15 @@ def test_no_window_when_no_one_server_can_be_told_or_reading_it_fails(monkeypatc
         raise OSError("psutil gone")
     monkeypatch.setattr(cs, "run_checks", boom)
     assert run_eval.server_window("m") is None  # a warning only: the run goes on
+
+
+def test_the_script_runs_as_its_usage_says(tmp_path):
+    """python tools/check_server.py puts only tools/ on the path: kwengine (the scrubber) must still import."""
+    import os
+    import subprocess
+
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "KW_LOCAL_BASE_URL")}
+    done = subprocess.run([sys.executable, str(Path(cs.__file__)), "--base-url", "http://127.0.0.1:9/v1"],
+                          capture_output=True, text=True, cwd=tmp_path, env=env, timeout=120)
+    assert "ModuleNotFoundError" not in done.stderr, done.stderr
+    assert done.stdout.startswith("server:") and "FAIL" in done.stdout
