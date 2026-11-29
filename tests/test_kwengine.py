@@ -2021,7 +2021,8 @@ def test_a_crashed_agents_work_is_graded_and_a_time_cap_still_fails(tmp_path, mo
     for name, extra in (("crashed", {"error": "opencode exited 1", "error_kind": "failed", "ended": crash}),
                         ("capped", {"error": "stopped at the 300s time cap", "error_kind": "failed",
                                     "timed_out": True, "ended": capped}),
-                        ("before", {"error": "opencode exited 1", "error_kind": "failed"})):
+                        ("before", {"error": "opencode exited 1", "error_kind": "failed"}),
+                        ("unmeasured", {"error": "API Error: overloaded", "error_kind": "unavailable", "ended": crash})):
         runs[name] = _prepared(tmp_path / name)
         (runs[name] / SMOKE / "summary.md").write_text(GOOD_SUMMARY)
         _record(runs[name], extra=extra)
@@ -2033,6 +2034,7 @@ def test_a_crashed_agents_work_is_graded_and_a_time_cap_still_fails(tmp_path, mo
     assert graded["capped"]["ended"] == capped
     assert graded["before"]["passed"] is False and graded["before"]["why"] == "opencode exited 1"
     assert "ended" not in graded["before"]
+    assert graded["unmeasured"]["passed"] is False and graded["unmeasured"]["error_kind"] == "unavailable"
 
 
 def test_a_recurring_job_the_task_did_not_ask_for_fails_it(tmp_path, monkeypatch):
