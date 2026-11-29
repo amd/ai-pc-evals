@@ -2,7 +2,8 @@
 
 ## What this changes
 
-<!-- One or two sentences: what and why. Link the issue if there is one. -->
+<!-- One or two sentences: what and why, in plain words. Link the issue if there is one. Keep the whole
+     description short (CLAUDE.md, "How you write"): details belong in the code and the docs. -->
 
 ## Checks
 
@@ -10,7 +11,7 @@
 - [ ] `python -m ruff check .` passes
 - [ ] `shellcheck -S warning $(git ls-files "*.sh")` passes (if shell scripts changed)
 - [ ] `USE_CASES.md` regenerated with `tools/use_cases.py`, not edited by hand (if tasks changed)
-- [ ] `CHANGELOG.md` updated
+- [ ] `CHANGELOG.md` updated: one short bullet under `## Unreleased` (CLAUDE.md, "Release notes")
 
 ## Ground truth
 
