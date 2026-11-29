@@ -14,11 +14,11 @@ import run_eval
 VERSION = {"framework": "x", "tasks": "t", "commit": "c", "dirty": False}
 
 
-@pytest.mark.parametrize("bad", ["0", "-1", "nan", "inf", "two"])
+@pytest.mark.parametrize("bad", ["0", "-1", "nan", "inf", "two", "101", "1e300"])
 def test_the_scale_must_be_a_number_above_zero(bad):
     with pytest.raises(argparse.ArgumentTypeError):
         run_eval.scale_factor(bad)
-    assert run_eval.scale_factor("0.5") == 0.5
+    assert run_eval.scale_factor("0.5") == 0.5 and run_eval.scale_factor("100") == 100
 
 
 def test_the_cap_is_the_tasks_own_times_the_scale_and_says_so():

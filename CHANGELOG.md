@@ -7,7 +7,7 @@ records the version and task fingerprint that produced it (`python tools/evalver
 
 ### New
 
-- **`run_eval.py --time-cap-scale FACTOR` multiplies every task's time cap.** A slow but capable local model can run out of time on a long task (a dense 27B model stopped at pc-06's 30-minute cap), and the only way to see whether it would finish was to edit the task. `--time-cap-scale 2` gives each task twice its own `max_minutes`; the cap still stops a stuck agent. The run prints the scale in its header (`time caps:`) and on each task's line (`(running, 60 min cap: 30 min × 2)`), records it in `kw-run.json` and in each `result.json` (`time_cap_scale`, with the cap used as `time_cap_s`), and `summary.md` and the console say the run had scaled caps. `compare.py` warns when two runs used different scales, as it does for different judges, and `results_tables.py` warns above Table 1 and keeps `time_cap_scale` on the arm. The default (1) changes nothing. No task, input, key, probe or score changes, and the task fingerprint is unchanged. See [docs/RUNNING.md](docs/RUNNING.md#your-first-runs).
+- **`run_eval.py --time-cap-scale FACTOR` multiplies every task's time cap**, to see whether a slow local model finishes with more time. The scale is recorded with the run and shown in `summary.md`; `compare.py` and `results_tables.py` warn when two runs used different scales ([RUNNING.md](docs/RUNNING.md#your-first-runs)).
 
 ## v0.7.3
 
