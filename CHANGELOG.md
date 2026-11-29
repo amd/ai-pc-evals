@@ -5,6 +5,10 @@ records the version and task fingerprint that produced it (`python tools/evalver
 
 ## Unreleased
 
+### New
+
+- **`tools/scheduled_eval.py` runs, grades and records one suite unattended**, for a nightly scheduled task on an eval PC; with `--open-pr` it opens a pull request with the updated scoreboard ([RUNNING.md](docs/RUNNING.md#run-on-a-schedule)).
+
 ### Fixes
 
 - **`python tools/check_server.py` runs as its usage says** ([#134](https://github.com/amd/ai-pc-evals/issues/134)). It stopped with `No module named 'kwengine'` before any check; `run_eval.py --check-server` was not affected.
