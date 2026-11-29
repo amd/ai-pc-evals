@@ -187,6 +187,26 @@ It prints one line per check, with the fix when one fails, and exits 1 if any fa
 
 Without `--model` it checks the one model the server lists (for Lemonade, the one it has loaded); an agent's `provider/model` (OpenCode's `lmstudio/qwen/qwen3.8-27b`) matches the server's `qwen/qwen3.8-27b`. It installs, starts and loads nothing: a model Lemonade has downloaded but not loaded fails the check rather than being loaded. A server whose window it can't read (LM Studio, Ollama) gets an `unknown` line, not a failure. `python tools/run_eval.py ... --check-server` runs the same checks with the agent's `--model` before the first task, and stops the run if one fails; there, a missing `/metrics` stops it only with `--telemetry`. For an app (`gaia-app`, `perplexity-computer`, `other-app`), whose `--model` is the leg's label, the check takes the one model the server serves (for Lemonade, the one chat model it has loaded; GAIA's embedding model is left out) when the label isn't an id the server lists. Each request has a time cap (10 s, and 300 s for the tool-call request, since a thinking model may reason first), so a server that is down or stuck fails a check rather than holding up the run. `KW_LOCAL_API_KEY`, and a user name, password or query in the URL, are never printed.
 
+### Run on a schedule
+
+`tools/scheduled_eval.py` makes one unattended pass: it checks the setup (`keys.py check --deep`, `preflight.py`), runs one suite, grades it and records it into `scoreboard/<agent>.json`. A failed check stops it before any agent runs. With `--open-pr` it commits only that scoreboard file to a new branch made from `origin/main` and opens a pull request; it never commits to `main`. It prints a `warning:` line when the experiment passes fewer tasks than its last recorded run.
+
+```bash
+python tools/scheduled_eval.py --agent claude-code --model sonnet --suite smoke --machine "Ryzen AI Max+ 395" --dry-run
+```
+
+To run it every night, register it with Task Scheduler from a git checkout, in a cmd window, as the user who runs the evals:
+
+```bat
+schtasks /Create /TN "ai-pc-evals nightly" /SC DAILY /ST 02:17 /TR "cmd /c cd /d C:\ai-pc-evals && python tools\scheduled_eval.py --agent claude-code --model sonnet --suite everyday --machine \"My PC\" --open-pr >> C:\ai-pc-evals\scheduled.log 2>&1"
+```
+
+- `--open-pr` needs `gh` signed in on the PC, with push access to the repository.
+- The answers passphrase must be in that user's credential store (see the README's "Set up grading once"). For a separate agent user, set `KW_AGENT_USER` in the task's environment as for any run ([ISOLATION.md](ISOLATION.md)).
+- Run one suite at a time: don't schedule it over a run you start by hand.
+- The runner disables scheduled tasks an agent creates during a task; this one exists before the run, so it is left alone.
+- Not yet: a doc walkthrough, where one agent follows the README from a fresh release zip and a separate judge reads what happened.
+
 ## What each task needs
 
 Most tasks need only the basics above. These need more:
