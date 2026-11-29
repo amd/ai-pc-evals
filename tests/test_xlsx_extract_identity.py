@@ -305,6 +305,26 @@ def test_a_workbook_with_broken_sheet_xml_reports_it_as_a_full_load_did(tmp_path
     assert extract.extract(path) == "[could not be opened as .xlsx: " + f"ValueError: {full.value}"[:400] + "]"
 
 
+def test_a_workbook_with_a_broken_image_link_is_now_shown(tmp_path):
+    """The one known difference: a full load also read the drawings' images and failed on an image link to a
+    missing part (FDIC's published workbooks have Target="NULL"); the streamed view never reads images."""
+    from openpyxl.drawing.image import Image as XlImage
+    from PIL import Image
+
+    png = tmp_path / "dot.png"
+    Image.new("RGB", (2, 2)).save(png)
+    wb = openpyxl.Workbook()
+    wb.active["A1"] = "shown"
+    wb.active.add_image(XlImage(str(png)), "C3")
+    path = tmp_path / "image.xlsx"
+    wb.save(path)
+    _rewrite(path, {"xl/drawings/_rels/drawing1.xml.rels": lambda x: re.sub(
+        r'Target="[^"]*image[^"]*"', 'Target="NULL"', x)})
+    with pytest.raises(KeyError):
+        full_load_xlsx_text(path)
+    assert "## Sheet 'Sheet': A1:A1, 1 rows x 1 cols, 0 formulas\nshown" in extract.xlsx_text(path)
+
+
 def test_a_sheet_past_excels_last_row_fails_as_a_full_load_did(tmp_path):
     wb = openpyxl.Workbook()
     wb.active["A1"], wb.active["A2"] = "first", "past the last row"

@@ -7,7 +7,7 @@ records the version and task fingerprint that produced it (`python tools/evalver
 
 ### Fixes
 
-- **Grading a large .xlsx deliverable no longer loads the whole workbook, twice** ([#150](https://github.com/amd/ai-pc-evals/issues/150)). The judge's view of a workbook (`kwengine/extract.py`, `xlsx_text`) loaded it in full twice with openpyxl (formulas and saved results), and then counted formulas over every cell: a 113 MB `flight_report.xlsx` took one grading process to about 17 GB. It now opens the workbook read-only and streams each sheet once, keeping only the first 25 rows by 20 columns the judge sees and a count of the rest. The judge gets the same text, byte for byte (`tests/test_xlsx_extract_identity.py` compares it with the old full load on workbooks with formulas with and without saved results, hidden sheets, rows and columns, array formulas, merged ranges, and xlsxwriter's recalculate-on-load files). A workbook whose shown formulas have no saved result (openpyxl saves none) is still loaded in full by the formula evaluator, as before. No task, input, key, probe or score changes, but the task fingerprint changes (`kwengine/extract.py`).
+- **Grading a large .xlsx deliverable no longer loads the whole workbook twice**: the judge's view streams each sheet, so a 99 MB workbook takes 0.1 GB of memory, not 20 GB. The judge sees the same text, except a workbook with a broken drawing link is now shown instead of "could not be opened" ([#150](https://github.com/amd/ai-pc-evals/issues/150)). The task fingerprint changes (`kwengine/extract.py`).
 
 ## v0.7.3
 
