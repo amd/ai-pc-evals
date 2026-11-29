@@ -92,6 +92,22 @@ def test_a_reasoning_models_thinking_left_in_the_reply_is_dropped(endpoint):
     assert ft.judge_reply(ft.call_judge("p", "glm-4.7", endpoint["env"]))[0] == {"a1": {"accuracy": 4}}
 
 
+def test_thinking_whose_opening_tag_the_template_sent_is_dropped_too(endpoint):
+    endpoint["replies"] = [(200, reply('maybe {"x": 1}?</think> {"a1": {"accuracy": 3}}'), None)]
+    assert ft.judge_reply(ft.call_judge("p", "qwen", endpoint["env"]))[0] == {"a1": {"accuracy": 3}}
+
+
+def test_run_eval_refuses_an_openai_judge_without_its_model_before_any_agent_runs(monkeypatch, capsys):
+    import run_eval  # noqa: PLC0415
+
+    monkeypatch.setattr(run_eval, "run", lambda *a, **k: pytest.fail("an agent ran"))
+    monkeypatch.setattr(run_eval, "regrade", lambda *a, **k: pytest.fail("a run was graded"))
+    monkeypatch.setenv(ft.OPENAI_BASE_URL_ENV, "http://127.0.0.1:9/v1")
+    monkeypatch.setenv(ft.JUDGE_BACKEND_ENV, "claude-code")  # main() sets it: restored after
+    assert run_eval.main(["--agent", "claude-code", "--suite", "smoke", "--judge-backend", "openai"]) == 1
+    assert "--judge-model" in capsys.readouterr().err
+
+
 def test_no_key_and_no_cap_unless_set(endpoint):
     endpoint["replies"] = [(200, reply("{}"), None)]
     ft.call_judge("p", "local", endpoint["env"])
