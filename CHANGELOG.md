@@ -7,6 +7,7 @@ records the version and task fingerprint that produced it (`python tools/evalver
 
 ### New
 
+- **`tools/scheduled_eval.py` runs, grades and records one suite unattended**, for a nightly scheduled task on an eval PC; with `--open-pr` it opens a pull request with the updated scoreboard ([RUNNING.md](docs/RUNNING.md#run-on-a-schedule)).
 - **A guard against reading the answers, for the Claude Code you work with.** `.claude/settings.json` and `tools/guard_answers.py` block a tool call that names answer material ([secrets/README.md](secrets/README.md#the-layers)).
 
 ## v0.7.3
