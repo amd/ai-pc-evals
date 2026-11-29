@@ -470,7 +470,7 @@ def test_web_uses_lists_web_calls_only():
                T.Call("grep", {"pattern": "y"}), T.Call("bash", {"command": "ls"}),
                T.Call("mcp", {"tool": "search", "args": {"query": "gfx1151"}}),
                T.Call("mcp", {"tool": "fetch_content", "args": '{"url": "https://b.example"}'}),
-               T.Call("mcp", {"tool": "read_memory", "args": {}})]
+               T.Call("mcp", {"tool": "read_memory", "args": {}}), T.Call("skill_view", {"name": "web-research"})]
     assert T.web_uses(t) == ["websearch: rocm release date", "webfetch: https://amd.com",
                              'web_extract: ["https://a.example"]', "mcp:search: gfx1151",
                              "mcp:fetch_content: https://b.example"]
