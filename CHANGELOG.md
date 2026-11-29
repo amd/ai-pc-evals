@@ -7,7 +7,15 @@ records the version and task fingerprint that produced it (`python tools/evalver
 
 ### New
 
+- **A judge that can't be called stops the run before the first task**, not at grading hours later: `run_eval.py` makes one trivial judge call first (`--grade-only` too; `--no-grade` skips it) ([RUNNING.md](docs/RUNNING.md#your-first-runs)).
+- **Preflight warns about a lock screen, low disk and missing data libraries**: a screen that locks or turns off within the longest task's cap, under 20 GB free, or pandas, openpyxl, python-pptx, python-docx or matplotlib missing from the Python on PATH (`tools/pc_checks.py`).
+- **Grade any mix of runs in one command**: `--grade-only` grades each suite on its own, verify included, and a leg's name stands for the latest run of each of its suites. The judge's cost and time are printed per suite.
+- **One total per leg**: after each grade, `~/kw-graded/<leg>/battery.md` gives one row per suite and a total without the warm-ups, and says when its suites were graded with different task versions ([RESULTS.md](docs/RESULTS.md#battery-totals)).
 - **`tools/scheduled_eval.py` runs, grades and records one suite unattended**, for a nightly scheduled task on an eval PC; with `--open-pr` it opens a pull request with the updated scoreboard ([RUNNING.md](docs/RUNNING.md#run-on-a-schedule)).
+
+### Known limits
+
+- The lock-screen and screen-off checks read Windows settings only; on Linux and macOS nothing is checked.
 
 ## v0.7.3
 
