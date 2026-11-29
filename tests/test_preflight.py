@@ -398,7 +398,7 @@ def temp_folder_prefixes(repo: Path):
     found = set()
     for path in sorted(repo.rglob("*")):
         rel = path.relative_to(repo).as_posix()
-        if path.suffix not in (".py", ".sh") or not path.is_file() or rel.split("/")[0] in ("tests", ".git", ".venv"):
+        if path.suffix not in (".py", ".sh") or not path.is_file() or rel.split("/")[0] in ("tests", ".git", ".venv", ".claude"):
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         if path.suffix == ".py":

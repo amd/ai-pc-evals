@@ -72,6 +72,16 @@ def test_the_operators_skill_ships_with_every_file_in_it(tmp_path, monkeypatch):
     assert not any(r.startswith(".claude/") and not r.startswith(".claude/skills/") for r in rel)
 
 
+def test_the_maintainers_claude_files_are_committed_and_not_shipped():
+    # .claude/agents/, .claude/commands/ and the backlog skill are for working on the repo, not for eval PCs.
+    tracked = package.tracked_files()
+    for rel in (".claude/agents/code-reviewer.md", ".claude/commands/finalize.md",
+                ".claude/skills/pr-backlog-triage/SKILL.md"):
+        assert rel in tracked, f"{rel} must be committed (see .gitignore)"
+        assert package.shipped([rel]) == [], f"{rel} must not ship"
+    assert package.shipped([".claude/skills/ai-pc-evals/SKILL.md"]) == [".claude/skills/ai-pc-evals/SKILL.md"]
+
+
 def test_tag_must_match_version(tmp_path, monkeypatch):
     monkeypatch.setattr(evalversion, "version", lambda repo=None: {"framework": "1.0.0", "tasks": "abc", "commit": "c", "dirty": False})
     with pytest.raises(SystemExit, match="does not match VERSION"):
