@@ -43,8 +43,9 @@ def test_an_issue_is_short_and_carries_its_key():
 
 
 class FakeGh:
-    def __init__(self, open_bodies=()):
-        self.open = [{"body": b} for b in open_bodies]
+    def __init__(self, open_bodies=(), closed=()):
+        self.open = [{"body": b, "state": "OPEN", "stateReason": ""} for b in open_bodies]
+        self.open += [{"body": b, "state": "CLOSED", "stateReason": reason} for b, reason in closed]
         self.created = []
 
     def __call__(self, *args):
@@ -63,6 +64,16 @@ def test_a_finding_already_open_is_not_filed_again_and_duplicates_in_one_run_col
     gh = FakeGh()
     lines = ci_audit.file_issues([FINDING, dict(FINDING, fix="other")], run=gh)
     assert len(gh.created) == 1 and "twice in this reply" in lines[1]
+
+
+def test_a_dismissed_finding_stays_dismissed_but_a_fixed_one_that_returns_is_filed_again():
+    body = ci_audit.issue(FINDING)["body"]
+    gh = FakeGh(closed=[(body, "NOT_PLANNED")])
+    ci_audit.file_issues([FINDING], run=gh)
+    assert not gh.created
+    gh = FakeGh(closed=[(body, "COMPLETED")])
+    ci_audit.file_issues([FINDING], run=gh)
+    assert len(gh.created) == 1
 
 
 def test_the_limit_and_dry_run_file_nothing_extra():

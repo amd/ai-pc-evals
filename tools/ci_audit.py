@@ -90,9 +90,13 @@ def gh(*args: str) -> str:
 
 
 def open_keys(run: Callable[..., str] = gh) -> set:
-    """The keys of the doc-audit issues still open."""
-    issues = json.loads(run("issue", "list", "--state", "open", "--limit", "1000", "--json", "body") or "[]")
-    return {m.group(1) for i in issues for m in re.finditer(re.escape(MARKER) + r"\s*([0-9a-f]{16})", i.get("body") or "")}
+    """The keys of the doc-audit issues still open, or closed as not planned (a false positive a maintainer
+    dismissed must not come back every week). One closed as completed is filed again if the defect returns."""
+    issues = json.loads(run("issue", "list", "--state", "all", "--limit", "1000",
+                            "--json", "body,state,stateReason") or "[]")
+    tracked = [i for i in issues if i.get("state", "OPEN").upper() == "OPEN"
+               or str(i.get("stateReason") or "").upper() == "NOT_PLANNED"]
+    return {m.group(1) for i in tracked for m in re.finditer(re.escape(MARKER) + r"\s*([0-9a-f]{16})", i.get("body") or "")}
 
 
 def file_issues(found: Sequence[Dict[str, Any]], run: Callable[..., str] = gh, dry_run: bool = False,
@@ -104,7 +108,7 @@ def file_issues(found: Sequence[Dict[str, Any]], run: Callable[..., str] = gh, d
         k = key(f)
         new = issue(f)
         if k in known:
-            lines.append(f"- already open: {new['title']}")
+            lines.append(f"- already open (or dismissed): {new['title']}")
             continue
         if k in seen:
             lines.append(f"- same defect twice in this reply: {new['title']}")
