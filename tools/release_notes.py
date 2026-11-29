@@ -4,7 +4,8 @@
 
 usage: python tools/release_notes.py v0.2.0 [--changelog CHANGELOG.md]
 
-Exits 1 if the version has no section, so a release can't go out without its notes.
+Exits 1 if the version has no section, so a release can't go out without its notes. The word budget for a
+section (CLAUDE.md, "Release notes") is checked by tests/test_package.py with over_budget().
 """
 from __future__ import annotations
 
@@ -23,6 +24,46 @@ def section(changelog: str, version: str) -> str:
     if not m or not m.group(1).strip():
         raise SystemExit(f"ERROR: CHANGELOG.md has no notes for {v}; add a '## {v}' section before releasing")
     return m.group(1).strip() + "\n"
+
+
+#: Release notes' word budget (CLAUDE.md, "Release notes"): per bullet, and for the opening sentence plus "### New",
+#: by release type. "### Fixes" and "### Known limits" are reference lists and have no total.
+BULLET_WORDS = 60
+NARRATIVE_WORDS = {"patch": 350, "minor": 600}
+#: Sections published before the budget existed are left as they were.
+BUDGET_FROM = (0, 7, 4)
+REFERENCE_LISTS = re.compile(r"### (?:Fixes|Known limits)\s*$", re.M)
+SUBSECTIONS = re.compile(r"^(?=### )", re.M)
+
+
+def bullets(notes: str) -> list[str]:
+    """Each top-level '- ' bullet with its continuation lines, joined into one line."""
+    found: list[str] = []
+    open_bullet = False
+    for line in notes.splitlines():
+        if line.startswith("- "):
+            found.append(line[2:].strip())
+            open_bullet = True
+        elif open_bullet and line.startswith("  ") and line.strip():
+            found[-1] += " " + line.strip()
+        else:
+            open_bullet = False
+    return found
+
+
+def over_budget(notes: str, kind: str) -> list[str]:
+    """What in one section's *notes* is over the budget for a *kind* ('patch' or 'minor') release; [] if none."""
+    problems = [f"a bullet has {len(b.split())} words (at most {BULLET_WORDS}): {b[:80]}..."
+                for b in bullets(notes) if len(b.split()) > BULLET_WORDS]
+    narrative = sum(len(part.split()) for part in SUBSECTIONS.split(notes) if not REFERENCE_LISTS.match(part))
+    if narrative > NARRATIVE_WORDS[kind]:
+        problems.append(f"the opening and ### New have {narrative} words (at most {NARRATIVE_WORDS[kind]} "
+                        f"for a {kind} release): cut entries")
+    return problems
+
+
+def release_kind(version: str) -> str:
+    return "patch" if version.lstrip("v").split(".")[-1] != "0" else "minor"
 
 
 def main(argv=None) -> int:
