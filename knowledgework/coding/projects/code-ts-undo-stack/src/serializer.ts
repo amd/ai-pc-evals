@@ -1,0 +1,40 @@
+import { History } from "./history.ts";
+import { Doc } from "./model.ts";
+
+export class FormatError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FormatError";
+  }
+}
+
+/** Writes an editing session as JSON text. The README has the format. */
+export function serialize(history: History): string {
+  const { title, lines } = history.doc.snapshot();
+  return JSON.stringify({ version: 1, title, lines });
+}
+
+/** Reads a session written by `serialize`. Throws FormatError for anything else. */
+export function deserialize(text: string): History {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new FormatError("not JSON");
+  }
+  if (typeof data !== "object" || data === null || Array.isArray(data)) {
+    throw new FormatError("a session is a JSON object");
+  }
+  const session = data as Record<string, unknown>;
+  if (session.version !== 1) {
+    throw new FormatError(`unknown version ${String(session.version)}`);
+  }
+  if (typeof session.title !== "string") {
+    throw new FormatError("title must be a string");
+  }
+  const lines = session.lines;
+  if (!Array.isArray(lines) || !lines.every((line) => typeof line === "string")) {
+    throw new FormatError("lines must be a list of strings");
+  }
+  return new History(new Doc(session.title, lines as string[]));
+}
