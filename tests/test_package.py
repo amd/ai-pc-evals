@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The release package: versioned, self-describing, and only what a PC needs to run the evals."""
 import json
+import re
 import subprocess
 import sys
 import zipfile
@@ -71,6 +72,16 @@ def test_the_operators_skill_ships_with_every_file_in_it(tmp_path, monkeypatch):
     assert not any(r.startswith(".claude/") and not r.startswith(".claude/skills/") for r in rel)
 
 
+def test_the_maintainers_claude_files_are_committed_and_not_shipped():
+    # .claude/agents/, .claude/commands/ and the backlog skill are for working on the repo, not for eval PCs.
+    tracked = package.tracked_files()
+    for rel in (".claude/agents/code-reviewer.md", ".claude/commands/finalize.md",
+                ".claude/skills/pr-backlog-triage/SKILL.md"):
+        assert rel in tracked, f"{rel} must be committed (see .gitignore)"
+        assert package.shipped([rel]) == [], f"{rel} must not ship"
+    assert package.shipped([".claude/skills/ai-pc-evals/SKILL.md"]) == [".claude/skills/ai-pc-evals/SKILL.md"]
+
+
 def test_tag_must_match_version(tmp_path, monkeypatch):
     monkeypatch.setattr(evalversion, "version", lambda repo=None: {"framework": "1.0.0", "tasks": "abc", "commit": "c", "dirty": False})
     with pytest.raises(SystemExit, match="does not match VERSION"):
@@ -121,6 +132,40 @@ def test_every_release_has_notes():
     with pytest.raises(SystemExit, match="no notes for v9.9.9"):
         release_notes.section("## v1.0.0\n\nnotes\n", "9.9.9")
     assert release_notes.section("## v1.0.0\n\nfirst\n## v0.9.0\n\nolder\n", "1.0.0") == "first\n"
+
+
+def test_release_notes_are_within_their_word_budget():
+    """CLAUDE.md, "Release notes": the section for VERSION (from v0.7.4 on) and the Unreleased one, so a long
+    entry fails in the pull request that adds it rather than at release time."""
+    import release_notes
+
+    changelog = (package.REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+    version = (package.REPO / "VERSION").read_text().strip()
+    checked = {}
+    if tuple(int(p) for p in version.split(".")) >= release_notes.BUDGET_FROM:
+        checked[f"v{version}"] = (release_notes.section(changelog, version), release_notes.release_kind(version))
+    unreleased = re.search(r"^## Unreleased\s*$(.*?)(?=^## |\Z)", changelog, re.M | re.S)
+    if unreleased:
+        checked["Unreleased"] = (unreleased.group(1), "minor")
+    for name, (notes, kind) in checked.items():
+        problems = release_notes.over_budget(notes, kind)
+        assert not problems, f"CHANGELOG.md, {name}: " + "; ".join(problems)
+
+
+def test_the_word_budget():
+    import release_notes
+
+    long = " ".join(["word"] * 61)
+    assert release_notes.bullets(f"intro\n\n### New\n\n- **a**\n  more\n- b\n\n### Fixes\n\n- {long}\n") == [
+        "**a** more", "b", long]
+    assert release_notes.over_budget(f"### Fixes\n\n- {long}\n", "patch")[0].startswith("a bullet has 61 words")
+    many = "\n".join(f"- **entry {i}** " + " ".join(["w"] * 20) for i in range(20))
+    assert "at most 350 for a patch" in release_notes.over_budget(f"### New\n\n{many}\n", "patch")[0]
+    assert release_notes.over_budget(f"### New\n\n{many}\n", "minor") == []
+    assert release_notes.over_budget(f"### New\n\n- a\n\n### Fixes\n\n{many}\n{many}\n", "patch") == []
+    # ### New is counted wherever it sits, not only before ### Fixes
+    assert release_notes.over_budget(f"### Fixes\n\n- a\n\n### New\n\n{many}\n", "patch")
+    assert release_notes.release_kind("0.7.4") == "patch" and release_notes.release_kind("v0.8.0") == "minor"
 
 
 def test_the_fingerprint_covers_what_decides_portable_inputs_and_keys():
