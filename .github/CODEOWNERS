@@ -8,6 +8,7 @@
 /secrets/               @kovtcharov-amd @amd-hasnasir
 /tools/keys.py          @kovtcharov-amd @amd-hasnasir
 /tools/audit.py         @kovtcharov-amd @amd-hasnasir
+/tools/preflight.py     @kovtcharov-amd @amd-hasnasir
 /tools/isolation.py     @kovtcharov-amd @amd-hasnasir
 /tools/fingerprints.py  @kovtcharov-amd @amd-hasnasir
 /.github/               @kovtcharov-amd @amd-hasnasir
