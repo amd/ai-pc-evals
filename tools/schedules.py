@@ -249,9 +249,11 @@ _WRITE_PROFILE = ('f="$HOME/$1"; t="$f.ai-pc-evals.$$"; cp -p -- "$f" "$t" && ca
 _DISABLE_AUTOSTART = 'cd "$HOME/.config/autostart" && mv -n -- "$1" "$1.$2" && [ ! -e "$1" ]'
 _SHOW_AT = 'at -c "$1"'
 #: A unit link moved aside (kept for inspection, its folder recreated under the aside folder): the manager no
-#: longer starts the unit, running or not.
-_DISABLE_UNIT_LINK = (f'cd "$HOME" && d="{AT_ASIDE}/$(dirname -- "$1")" && mkdir -p -- "$d" && mv -n -- "$1" "$d/" '
-                      '&& [ ! -e "$1" ] && [ ! -L "$1" ]')
+#: longer starts the unit, running or not. A name an earlier run already put aside (the same timer, enabled again)
+#: gets a number, ``<unit>.1``, rather than stopping the move.
+_DISABLE_UNIT_LINK = (f'cd "$HOME" && d="{AT_ASIDE}/$(dirname -- "$1")" && mkdir -p -- "$d" && '
+                      't="$d/$(basename -- "$1")" && n=0 && while [ -e "$t" ] || [ -L "$t" ]; do n=$((n+1)); '
+                      't="$d/$(basename -- "$1").$n"; done && mv -n -- "$1" "$t" && [ ! -e "$1" ] && [ ! -L "$1" ]')
 #: What atq says to a user at.allow / at.deny refuses (at's check_permission).
 AT_REFUSED = "do not have permission to use"
 #: A line of the environment ``at -c`` writes at the top of a job's script: ``NAME=value; export NAME``, with every
@@ -660,7 +662,7 @@ def _undo_hint(name: str) -> str:
     if kind == "service":
         return f"systemctl --user disable {what} and delete its unit file"
     if kind == "link":
-        return f"rm {AT_ASIDE.replace('$HOME', '~')}/{what[len('~/'):]} and the unit file it points to"
+        return f"rm {AT_ASIDE.replace('$HOME', '~')}/{what[len('~/'):]}* and the unit file it points to"
     if isolation.WINDOWS:
         return f'schtasks /delete /tn "{name}" /f'
     if name.startswith("timer: "):

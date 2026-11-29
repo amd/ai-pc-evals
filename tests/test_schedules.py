@@ -442,6 +442,22 @@ def test_linux_a_unit_enabled_while_its_manager_answers_is_reported_once_as_that
     assert [c.entry for c in lines] == [f"link: {WANTS}new.timer"] and fake.stopped == {"new.timer"}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="runs the POSIX shell script and symlinks")
+def test_posix_a_unit_link_enabled_again_in_a_later_run_is_still_moved_aside(tmp_path):
+    # The aside folder keeps the first run's link: the second one gets a number instead of failing the move.
+    wants = tmp_path / ".config" / "systemd" / "user" / "timers.target.wants"
+    wants.mkdir(parents=True)
+    rel = ".config/systemd/user/timers.target.wants/kw.timer"
+    aside = tmp_path / ".local" / "share" / "ai-pc-evals" / "disabled" / ".config" / "systemd" / "user"
+    for _ in range(2):
+        (wants / "kw.timer").symlink_to(tmp_path / "kw.timer")  # dangling, as a unit file deleted later would be
+        done = subprocess.run(["sh", "-c", schedules._DISABLE_UNIT_LINK, "sh", rel], capture_output=True, text=True,
+                              env={**os.environ, "HOME": str(tmp_path)}, timeout=60)
+        assert done.returncode == 0, done.stderr
+        assert not os.path.lexists(wants / "kw.timer")
+    assert sorted(p.name for p in (aside / "timers.target.wants").iterdir()) == ["kw.timer", "kw.timer.1"]
+
+
 def test_linux_an_at_job_is_keyed_by_its_number_so_one_starting_mid_task_is_not_new(linux, monkeypatch):
     fake = FakeCron("")
     fake.at = {"7": "Tue Nov 10 09:00:00 2026"}
