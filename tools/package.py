@@ -28,9 +28,11 @@ import evalversion  # noqa: E402
 
 #: Never shipped: development-only files.
 EXCLUDE_PREFIXES = ("tests/", ".github/", ".gitignore", ".gitattributes", "pytest.ini", "ruff.toml",
-                    "requirements-dev.txt", "CONTRIBUTING.md")
+                    "requirements-dev.txt", "CONTRIBUTING.md",
+                    # The maintainers' Claude Code subagents, commands and skills: for working on the repo.
+                    ".claude/agents/", ".claude/commands/", ".claude/skills/pr-backlog-triage/")
 #: What ships from .claude/: the operators' skill, and the settings that hold the answer guard (tools/guard_answers.py).
-#: Everything else there (agents and commands for working on the repo, session state) is development-only.
+#: Everything else there (the maintainers' agents, commands and skills above, session state) is development-only.
 CLAUDE_SHIPPED = (".claude/skills/", ".claude/settings.json")
 FIXED = (2026, 1, 1, 0, 0, 0)  # zip entry times: same commit, same bytes
 
