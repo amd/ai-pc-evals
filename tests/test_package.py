@@ -153,6 +153,8 @@ def test_the_word_budget():
     assert "at most 350 for a patch" in release_notes.over_budget(f"### New\n\n{many}\n", "patch")[0]
     assert release_notes.over_budget(f"### New\n\n{many}\n", "minor") == []
     assert release_notes.over_budget(f"### New\n\n- a\n\n### Fixes\n\n{many}\n{many}\n", "patch") == []
+    # ### New is counted wherever it sits, not only before ### Fixes
+    assert release_notes.over_budget(f"### Fixes\n\n- a\n\n### New\n\n{many}\n", "patch")
     assert release_notes.release_kind("0.7.4") == "patch" and release_notes.release_kind("v0.8.0") == "minor"
 
 

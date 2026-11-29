@@ -32,7 +32,8 @@ BULLET_WORDS = 60
 NARRATIVE_WORDS = {"patch": 350, "minor": 600}
 #: Sections published before the budget existed are left as they were.
 BUDGET_FROM = (0, 7, 4)
-REFERENCE_LISTS = re.compile(r"^### (?:Fixes|Known limits)\s*$", re.M)
+REFERENCE_LISTS = re.compile(r"### (?:Fixes|Known limits)\s*$", re.M)
+SUBSECTIONS = re.compile(r"^(?=### )", re.M)
 
 
 def bullets(notes: str) -> list[str]:
@@ -54,7 +55,7 @@ def over_budget(notes: str, kind: str) -> list[str]:
     """What in one section's *notes* is over the budget for a *kind* ('patch' or 'minor') release; [] if none."""
     problems = [f"a bullet has {len(b.split())} words (at most {BULLET_WORDS}): {b[:80]}..."
                 for b in bullets(notes) if len(b.split()) > BULLET_WORDS]
-    narrative = len(REFERENCE_LISTS.split(notes, 1)[0].split())
+    narrative = sum(len(part.split()) for part in SUBSECTIONS.split(notes) if not REFERENCE_LISTS.match(part))
     if narrative > NARRATIVE_WORDS[kind]:
         problems.append(f"the opening and ### New have {narrative} words (at most {NARRATIVE_WORDS[kind]} "
                         f"for a {kind} release): cut entries")
