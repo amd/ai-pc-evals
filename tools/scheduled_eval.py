@@ -10,7 +10,7 @@ usage: python tools/scheduled_eval.py --agent claude-code --model sonnet --suite
    grades the run into <graded home>/<A>-<M>/<S>-<time>;
 3. python tools/results_tables.py --from-graded that folder into scoreboard/<agent>.json;
 4. with --open-pr only: that one scoreboard file is committed to a new branch scoreboard/<A>-<M>-<date>, made
-   from origin/main in a temporary worktree, pushed, and a pull request opened with gh. Nothing else is
+   from a freshly fetched origin/main in a temporary worktree, pushed, and a pull request opened with gh. Nothing else is
    committed and main is never pushed. Without --open-pr the scoreboard in this checkout is updated.
 
 When the arm already had a result and the new one passes fewer tasks, it prints one "warning:" line (and the
@@ -140,7 +140,8 @@ def main(argv=None) -> int:
     if args.open_pr:
         work = (Path(tempfile.gettempdir()) / "kw-scoreboard-<temp>" if args.dry_run
                 else Path(tempfile.mkdtemp(prefix="kw-scoreboard-"))) / "repo"
-    if args.open_pr and not step(["git", "worktree", "add", "-b", branch, str(work), "origin/main"], args.dry_run):
+    if args.open_pr and not (step(["git", "fetch", "origin", "main"], args.dry_run)
+                             and step(["git", "worktree", "add", "-b", branch, str(work), "origin/main"], args.dry_run)):
         print(f"stopped: could not make branch {branch} from origin/main", flush=True)
         return 1
     try:
@@ -165,6 +166,7 @@ def main(argv=None) -> int:
     finally:
         if args.open_pr and not args.dry_run:
             subprocess.run(["git", "worktree", "remove", "--force", str(work)], cwd=REPO, check=False)
+            shutil.rmtree(work.parent, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -43,13 +43,14 @@ def test_dry_run_prints_the_steps_in_order_and_runs_none(calls, capsys):
     assert scheduled_eval.main(ARGS + ["--dry-run", "--open-pr"]) == 0
     assert calls == []
     lines = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("$ ")]
-    order = [next(w for w in ("keys.py", "preflight.py", "run_eval.py", "worktree", "results_tables.py",
+    order = [next(w for w in ("keys.py", "preflight.py", "run_eval.py", "fetch", "worktree", "results_tables.py",
                               "add", "commit", "push", "pr create") if w in ln) for ln in lines]
-    assert order == ["keys.py", "preflight.py", "run_eval.py", "worktree", "results_tables.py",
+    assert order == ["keys.py", "preflight.py", "run_eval.py", "fetch", "worktree", "results_tables.py",
                      "add", "commit", "push", "pr create"]
     assert "check --deep" in lines[0]
     assert "--suite smoke" in lines[2] and "--out" in lines[2]
-    assert "=claude-code sonnet smoke" in lines[4]
+    assert "fetch origin main" in lines[3]
+    assert "=claude-code sonnet smoke" in lines[5]
 
 
 @pytest.mark.parametrize("failing", ["keys.py", "preflight.py"])
