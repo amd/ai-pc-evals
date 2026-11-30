@@ -211,6 +211,33 @@ def test_a_task_that_failed_with_the_server_up_stays_failed(tmp_path, monkeypatc
     assert results["verify-01"]["error_kind"] == "failed" and "server_lost" not in results["verify-01"]
 
 
+#: What gaiacode printed when the model provider refused every request (an account suspended for billing).
+REFUSED = ('Unable to complete task due to LLM error: POST http://127.0.0.1:13305/api/v1/chat/completions returned '
+           'HTTP 412: {"error":{"message":"Account is suspended, possibly due to reaching the monthly spending limit"}}')
+
+
+def test_gaiacode_flags_a_model_that_refused_its_first_request_and_nothing_later():
+    first = json.dumps({"result": REFUSED, "is_error": True, "status": "error", "num_llm_calls": 0})
+    assert "HTTP 412" in GaiaCode("m").parse(first, "", 0, False, 0.4).extra["model_unavailable"]
+    later = json.dumps({"result": REFUSED, "is_error": True, "status": "error", "num_llm_calls": 30})
+    assert "model_unavailable" not in GaiaCode("m").parse(later, "", 0, False, 900.0).extra  # it worked, then failed
+
+
+def test_a_model_that_refuses_the_first_request_stops_the_run_and_fails_nothing(tmp_path, monkeypatch):
+    class Refused(Local):
+        def run(self, task, log_dir):
+            result = super().run(task, log_dir)
+            result.extra["model_unavailable"] = "HTTP 412: account suspended"
+            return result
+
+    agent = Refused([(REFUSED, "gaiacode ended with status 'error'")])
+    results = _run(tmp_path, monkeypatch, agent, lambda url, timeout=10.0: None)
+    assert agent.ran == ["verify-01"]
+    assert results["verify-01"]["error_kind"] == "unavailable" and "refused its first request" in results["verify-01"]["error"]
+    assert results["verify-02"]["error_kind"] == "unavailable" and results["verify-02"]["not_run"] is True
+    assert "HTTP 412" in results["verify-02"]["error"]
+
+
 def test_a_server_already_down_at_the_start_runs_nothing(tmp_path, monkeypatch):
     agent = Local([])
     results = _run(tmp_path, monkeypatch, agent, lambda url, timeout=10.0: "connection refused")
@@ -322,15 +349,18 @@ def test_a_task_run_again_counts_once_from_the_last_sitting_that_measured_it(tmp
 
 
 def test_a_run_recorded_before_the_check_still_counts_a_lost_server_as_not_measured(tmp_path, monkeypatch):
-    a, b = list(coding.load_spec()["tasks"])[:2]
-    run = _graded(tmp_path, monkeypatch, "s1", "gaiacode", [(a, False, "failed"), (b, False, "failed")])
-    for tid, answer in ((a, GAIACODE_DOWN), (b, "STATUS: NOT DONE. ConnectionRefusedError in the live tests")):
+    a, b, c, d = list(coding.load_spec()["tasks"])[:4]
+    run = _graded(tmp_path, monkeypatch, "s1", "gaiacode", [(x, False, "failed") for x in (a, b, c, d)])
+    for tid, answer, calls in ((a, GAIACODE_DOWN, 75), (b, "STATUS: NOT DONE. ConnectionRefusedError in the tests", 9),
+                               (c, REFUSED, 0), (d, REFUSED, 12)):
         (run / ".records" / tid).mkdir()
         (run / ".records" / tid / "result.json").write_text(
-            json.dumps({"answer": answer, "status": "error"}), encoding="utf-8")
+            json.dumps({"answer": answer, "status": "error", "llm_calls": calls}), encoding="utf-8")
     rows = {r["id"]: r for r in coding_report.task_rows(run)}
-    assert not rows[a]["measured"] and rows[a]["server_lost"]
+    assert not rows[a]["measured"] and "could not reach" in rows[a]["server_lost"]
     assert rows[b]["measured"] and not rows[b]["server_lost"]  # its own words are never read for this
+    assert not rows[c]["measured"] and "refused" in rows[c]["server_lost"]
+    assert rows[d]["measured"]  # the model answered before it failed: a fail
 
 
 def test_sittings_are_of_one_suite(tmp_path, monkeypatch):
