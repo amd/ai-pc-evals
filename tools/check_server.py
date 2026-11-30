@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Is the local model server set up for an agent run? Run it once before the first run on a new setup.
 
-usage: python tools/check_server.py [--base-url URL] [--model ID]
+usage: python tools/check_server.py [--base-url URL] [--model ID] [--fill [SHARE]]
        python tools/run_eval.py ... --check-server        (the same checks before the first task)
 
 One ``key: value`` line per check, with the fix when one fails:
@@ -13,6 +13,9 @@ One ``key: value`` line per check, with the fix when one fails:
     tool calls  one chat request with one tool comes back as a structured tool call, not as text
     metrics     /metrics answers with llama-server's, vLLM's or SGLang's counters (only --telemetry needs it;
                 for Lemonade, the llama-server it runs)
+    fill        (only with --fill) one prompt that fills SHARE of the window (default 0.9) is read in full and
+                answered: catches a server that runs out of memory, crashes or cuts the prompt to a smaller window
+                than it reports (Ollama's num_ctx, LM Studio's loaded length). It takes minutes.
 
 The URL is --base-url, else $KW_LOCAL_BASE_URL (where the local agents are pointed), else the one model server
 running on this PC, found as telemetry finds it (tools/local_servers.py; vLLM and SGLang also on their default
@@ -28,7 +31,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import secrets
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -70,6 +76,24 @@ CONTEXT_FIX = {"llama-server": "restart llama-server with -c 65536 or more",
                "lemonade": "reload it with lemonade load {model} --ctx-size 65536"}
 METRICS_FIX = {"llama-server": "start llama-server with --metrics", "sglang": "start SGLang with --enable-metrics",
                "vllm": telemetry.NO_METRICS["vllm"], "lemonade": "Lemonade's llama-server has no /metrics"}
+#: --fill: the share of the window one request fills by default, and its time cap (reading 64K tokens can take
+#: minutes on a laptop GPU).
+FILL_SHARE = 0.9
+FILL_TIMEOUT_S = 1800
+#: Room left in the window for the reply (a thinking model reasons before it answers).
+FILL_REPLY_TOKENS = 2048
+#: Without a tokenizer to ask (anything but llama-server), the prompt is sized at this many characters a token;
+#: the reply's usage says how many tokens it really was.
+CHARS_PER_TOKEN = 4.0
+#: The server read under this share of the tokens sent: it cut the prompt.
+CUT_BELOW = 0.8
+OOM = re.compile(r"out of (device )?memory|failed to allocate|\boom\b|insufficient memory|ErrorOutOfDeviceMemory|"
+                 r"(cuda|hip)Malloc", re.I)
+TOO_LONG = re.compile(r"exceed|too long|context (length|size|window)|n_ctx", re.I)
+WINDOW_FIX = {"llama-server": "restart llama-server with a smaller -c, or use a smaller quant or model",
+              "vllm": "lower --max-model-len or --gpu-memory-utilization, or use a smaller model",
+              "sglang": "lower --context-length or --mem-fraction-static, or use a smaller model",
+              "lemonade": "reload it with a smaller --ctx-size, or use a smaller model"}
 #: When the server's kind is unknown: every server's fix.
 ANY = "llama-server: {}; vLLM: {}; SGLang: {}"
 
@@ -249,6 +273,97 @@ def check_metrics(kind: Optional[str], base: str, loaded: Optional[Dict[str, Any
     return Check("metrics", "note", f"none at {root(base)}/metrics ({why}: {fix})")
 
 
+def count_tokens(base_root: str, text: str) -> Optional[int]:
+    """How many tokens llama-server's tokenizer makes of *text* (POST /tokenize), or None where there's no such
+    endpoint."""
+    status, body = request(base_root + "/tokenize", {"content": text})
+    try:
+        return len(json.loads(body)["tokens"]) if status == 200 else None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def fill_prompt(tokens: int, base_root: Optional[str]) -> Tuple[str, str]:
+    """A prompt of about *tokens* tokens, and the code word in it: the code word, numbered log lines (all the same
+    width, so each takes about as many tokens), then the question about the code word. With llama-server's
+    tokenizer it is sized exactly; otherwise at CHARS_PER_TOKEN."""
+    code = "fill-" + secrets.token_hex(4)
+    head = f"The code word is {code}. Remember it.\n\n"
+    tail = ("\n\nThat is the end of the log. What was the code word given at the very start? "
+            "Reply with the code word only.")
+
+    def build(n: int) -> str:
+        return head + "".join(f"Line {i:06d}: station {i % 97:02d} logged {i * 37 % 1000:03d} units at "
+                              f"{i % 24:02d}:{i * 7 % 60:02d}.\n" for i in range(n)) + tail
+
+    def size(text: str) -> float:
+        return (count_tokens(base_root, text) if base_root else None) or len(text) / CHARS_PER_TOKEN
+    per_line = (size(build(201)) - size(build(1))) / 200
+    n = max(int((tokens - size(build(0))) / per_line), 1)
+    prompt = build(n)
+    over = size(prompt) - tokens
+    if over > 0:  # the line estimate ran over: take off as many lines as it overshot
+        prompt = build(max(n - int(over / per_line) - 1, 1))
+    return prompt, code
+
+
+def check_fill(kind: Optional[str], base: str, model: str, key: Optional[str], window: Optional[int],
+               share: float, loaded: Optional[Dict[str, Any]] = None) -> Check:
+    """One request that fills *share* of the window: the server must read all of it and answer. A server that
+    doesn't report its window (Ollama, LM Studio) is filled to *share* of 65,536, the least an agent needs."""
+    assumed = "" if window else f" (its window is unknown: sized for {MIN_CONTEXT:,})"
+    window = window or MIN_CONTEXT
+    tokenizer = root(loaded["backend_url"]) if loaded and loaded.get("backend_url") else (
+        root(base) if kind in (None, "llama-server") else None)
+    sent = min(int(window * share), window - FILL_REPLY_TOKENS)
+    prompt, code = fill_prompt(sent, tokenizer)
+    body = {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": FILL_REPLY_TOKENS,
+            "temperature": 0}
+    start = time.monotonic()
+    status, text = request(base + "/chat/completions", body, key, timeout=FILL_TIMEOUT_S)
+    secs = time.monotonic() - start
+    fix = _fix(WINDOW_FIX, kind)
+    what = f"a {sent:,}-token prompt{assumed}"
+    if status is None:
+        alive, _ = request(base + "/models", key=key)
+        if alive is None:
+            return Check("fill", "FAIL", f"the server stopped answering during {what}: it most likely ran out of "
+                                         f"memory and crashed; {fix}")
+        if "timed out" in text.lower():
+            return Check("fill", "FAIL", f"no reply to {what} in {FILL_TIMEOUT_S} s: too slow to read a full window")
+        return Check("fill", "FAIL", f"the connection broke during {what} ({text}); the server is still up")
+    said = " ".join(text.split())[:200]
+    if status != 200:
+        if OOM.search(text):
+            return Check("fill", "FAIL", f"out of memory on {what} (HTTP {status}: {said}): {fix}")
+        if TOO_LONG.search(text):
+            return Check("fill", "FAIL", f"the server refused {what} (HTTP {status}: {said}): its real window is "
+                                         f"smaller than the {window:,} tokens it reports")
+        return Check("fill", "FAIL", f"the server refused {what} (HTTP {status}: {said})")
+    try:
+        reply = json.loads(text)
+        choice = reply["choices"][0]
+        content = str((choice.get("message") or {}).get("content") or "")
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return Check("fill", "FAIL", f"the reply to {what} isn't an OpenAI chat completion: {said}")
+    read = (reply.get("usage") or {}).get("prompt_tokens")
+    if read and read < sent * CUT_BELOW:
+        return Check("fill", "FAIL", f"the server read only {read:,} of the about {sent:,} tokens sent{assumed}: it "
+                                     "cut the prompt to a smaller window (Ollama: num_ctx; LM Studio: the context "
+                                     "length it loaded the model with)")
+    took = f"{read or sent:,} tokens read in {secs:.0f} s" + (f" ({read / secs:,.0f} tokens/s)" if read and secs else "")
+    if code in content:
+        return Check("fill", "ok", f"{took}, and the answer recalled a word from the start")
+    if not read:
+        return Check("fill", "FAIL", f"the answer to {what} didn't recall the word from its start, and the server "
+                                     "didn't say how many tokens it read: the prompt may have been cut")
+    if choice.get("finish_reason") == "length":
+        return Check("fill", "note", f"{took}, but the answer reached its {FILL_REPLY_TOKENS}-token limit before "
+                                     "naming the word (still thinking?)")
+    return Check("fill", "note", f"{took}, but the model didn't recall the word from the start: the server read it "
+                                 "all, so it's the model's long-context recall, not the server")
+
+
 def lemonade_loaded(base: str, model: str, key: Optional[str] = None
                    ) -> Tuple[Optional[Dict[str, Any]], List[str], List[Dict[str, Any]]]:
     """Lemonade's entry for ``model`` among its loaded models (None when it isn't loaded), every loaded name, and
@@ -290,15 +405,17 @@ def _chat_models(entries: List[Dict[str, Any]]) -> List[str]:
 
 def run_checks(base_url: Optional[str] = None, model: Optional[str] = None, key: Optional[str] = None,
                need_metrics: bool = True, model_is_label: bool = False,
-               report: Optional[Callable[[Check], None]] = None, context_only: bool = False) -> List[Check]:
+               report: Optional[Callable[[Check], None]] = None, context_only: bool = False,
+               fill: Optional[float] = None) -> List[Check]:
     """Every check, in order; a check that can't run once an earlier one failed is a note. Each line is scrubbed of
     secrets, and *report* gets each check as soon as it is made (the tool-call request can take minutes). With
     *model_is_label* (a manual agent's --model names the leg, as an app shows it), a *model* the server doesn't list
     falls back to the one model it serves. With *context_only*, it stops after the context check: no request to
-    the model, so it takes a second (run_eval.py's window warning)."""
+    the model, so it takes a second (run_eval.py's window warning). With *fill* (a share of the window), it ends with
+    one request that fills that much of the window."""
     key = key if key is not None else os.environ.get("KW_LOCAL_API_KEY")
     clean, out = scrubber(key), []
-    for c in _checks(base_url, model, key, need_metrics, model_is_label, context_only):
+    for c in _checks(base_url, model, key, need_metrics, model_is_label, context_only, fill):
         c.text = clean(c.text)
         out.append(c)
         if report:
@@ -307,7 +424,7 @@ def run_checks(base_url: Optional[str] = None, model: Optional[str] = None, key:
 
 
 def _checks(base_url: Optional[str], model: Optional[str], key: Optional[str], need_metrics: bool,
-            model_is_label: bool, context_only: bool = False) -> Iterator[Check]:
+            model_is_label: bool, context_only: bool = False, fill: Optional[float] = None) -> Iterator[Check]:
     where = "--base-url" if base_url else ""
     if not base_url and os.environ.get("KW_LOCAL_BASE_URL"):
         base_url, where = os.environ["KW_LOCAL_BASE_URL"], "KW_LOCAL_BASE_URL"
@@ -318,7 +435,8 @@ def _checks(base_url: Optional[str], model: Optional[str], key: Optional[str], n
             return
     base = base_url.rstrip("/")
     at = shown(base)
-    skipped = [Check(k, "note", "not checked") for k in ("context", "tool calls", "metrics")]
+    later = ["context", "tool calls", "metrics"] + (["fill"] if fill else [])
+    skipped = [Check(k, "note", "not checked") for k in later]
     status, text = request(base + "/models", key=key)
     if status is None:
         yield Check("server", "FAIL", f"nothing answers at {at} ({where}: {text}): start the model server, or "
@@ -374,11 +492,14 @@ def _checks(base_url: Optional[str], model: Optional[str], key: Optional[str], n
             yield from skipped
             return
     yield Check("server", "ok", f"{at}, {kind or 'an OpenAI-compatible server'}, model {chosen}{label}")
-    yield check_context(kind, base, chosen, entries[chosen], loaded)
+    context = check_context(kind, base, chosen, entries[chosen], loaded)
+    yield context
     if context_only:
         return
     yield check_tool_call(kind, base, chosen, key)
     yield check_metrics(kind, base, loaded, need_metrics)
+    if fill:
+        yield check_fill(kind, base, chosen, key, context.window, fill, loaded)
 
 
 def failed(checks: List[Check]) -> List[Check]:
@@ -390,9 +511,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--base-url", help="the server's OpenAI base URL, e.g. http://127.0.0.1:8080/v1 (default: "
                                        "$KW_LOCAL_BASE_URL, else the one model server running here)")
     ap.add_argument("--model", help="the model id the agent asks for (default: the one model the server lists)")
+    ap.add_argument("--fill", nargs="?", type=float, const=FILL_SHARE, metavar="SHARE",
+                    help=f"also send one prompt that fills SHARE of the window (default {FILL_SHARE}) and check it is "
+                         "read in full and answered: catches running out of memory and prompts cut short (minutes)")
     args = ap.parse_args(argv)
+    if args.fill is not None and not 0 < args.fill <= 1:
+        ap.error("--fill takes a share of the window between 0 and 1, e.g. 0.9")
     sys.stdout.reconfigure(encoding="utf-8")
-    checks = run_checks(args.base_url, args.model, report=lambda c: print(c.line(), flush=True))
+    checks = run_checks(args.base_url, args.model, report=lambda c: print(c.line(), flush=True), fill=args.fill)
     bad = failed(checks)
     print(f"{'result:'.ljust(11)} " + (f"{len(bad)} check(s) failed" if bad else "ready for a run"))
     return 1 if bad else 0
