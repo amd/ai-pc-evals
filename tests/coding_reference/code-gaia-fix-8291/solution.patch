@@ -1,0 +1,206 @@
+diff --git a/docs/sdk/infrastructure/connectors.mdx b/docs/sdk/infrastructure/connectors.mdx
+index 1bfbbbd35c..9331508a3e 100644
+--- a/docs/sdk/infrastructure/connectors.mdx
++++ b/docs/sdk/infrastructure/connectors.mdx
+@@ -216,10 +216,10 @@ curl -X POST http://localhost:4200/v1/connections/google \
+ 
+ | Method / path | Purpose |
+ |---|---|
+-| `POST /v1/connections/{provider}` | Persist a forwarded grant (201). No browser step. |
++| `POST /v1/connections/{provider}` | Persist a forwarded grant (201). No browser step. 404 if `provider` isn't an OAuth connector. |
+ | `GET /v1/connections` | List connections — **metadata only, secrets omitted**. |
+ | `GET /v1/connections/{provider}` | The default account's metadata (404 if absent); `?account=<id or address>` picks another. |
+-| `DELETE /v1/connections/{provider}` | Clears every account's local token, the client, grants, and caches. Never revokes the host app's own OAuth grant — see below. |
++| `DELETE /v1/connections/{provider}` | Clears every account's local token, the client, grants, and caches (404 if `provider` isn't an OAuth connector). Never revokes the host app's own OAuth grant — see below. |
+ 
+ After a successful POST the agent resolves the connection ambiently — the
+ triage request carries **no credentials**; `get_access_token` reads the
+diff --git a/src/gaia/ui/routers/connectors.py b/src/gaia/ui/routers/connectors.py
+index fc7ef0880e..bf59c627c2 100644
+--- a/src/gaia/ui/routers/connectors.py
++++ b/src/gaia/ui/routers/connectors.py
+@@ -1364,6 +1364,20 @@ async def delete_activation(connector_id: str, agent_id: str) -> Response:
+ # ─────────────────────────────────────────────────────────────────
+ 
+ 
++def _require_oauth_provider(provider: str) -> None:
++    """404 for a name that isn't an OAuth connector, before the keyring is touched."""
++    from gaia.connectors.providers import _registry as provider_registry
++
++    known = {s.id for s in REGISTRY.all() if s.type == "oauth_pkce"}
++    known |= set(provider_registry)
++    if provider not in known:
++        shown = provider if len(provider) <= 80 else provider[:80] + "…"
++        raise HTTPException(
++            status_code=404,
++            detail=f"Unknown OAuth provider {shown!r}. Known: {sorted(known)}",
++        )
++
++
+ @forwarded_router.post(
+     "/{provider}", status_code=201, dependencies=[Depends(_require_ui_header)]
+ )
+@@ -1384,6 +1398,7 @@ async def forward_connection(
+     requirement for ``provider`` is rejected with 400 ``agent_declares_no_scopes``
+     rather than silently granting it zero required scopes.
+     """
++    _require_oauth_provider(provider)
+     # A host that forwards mail only must keep working without calendar scope.
+     grant_map = _resolve_grant_scopes(
+         request, provider, body.grant_agents, enforced_only=True
+@@ -1453,6 +1468,7 @@ async def revoke_forwarded_connection(provider: str) -> Response:
+     from gaia.connectors.store import clear_provider_credentials
+     from gaia.connectors.tokens import _cache as _token_cache
+ 
++    _require_oauth_provider(provider)
+     # #2591: call the async core directly — this handler is already on the
+     # event loop, and ``revoke_connection``'s sync wrapper would raise
+     # rather than let a nested loop deadlock.
+diff --git a/src/gaia/ui/routers/documents.py b/src/gaia/ui/routers/documents.py
+index 701eed8cb5..ebf4be8bf9 100644
+--- a/src/gaia/ui/routers/documents.py
++++ b/src/gaia/ui/routers/documents.py
+@@ -42,6 +42,7 @@ from ..models import (
+     IndexFolderRequest,
+     IndexFolderResponse,
+ )
++from ..session_environment import path_error_reason
+ from ..utils import (
+     ALLOWED_EXTENSIONS,
+     FOLDER_INDEX_EXTENSIONS,
+@@ -225,7 +226,12 @@ async def upload_by_path(
+         raise HTTPException(status_code=400, detail="Invalid file path")
+ 
+     # Resolve once — used for both the lock key and safe_open validation
+-    resolved = Path(request.filepath).resolve()
++    try:
++        resolved = Path(request.filepath).resolve()
++    except (ValueError, OSError) as e:  # too long for the OS
++        raise HTTPException(
++            status_code=400, detail=f"Invalid file path: {path_error_reason(e)}"
++        ) from e
+     lock = upload_locks.setdefault(str(resolved), asyncio.Lock())
+ 
+     async with lock:
+diff --git a/src/gaia/ui/routers/files.py b/src/gaia/ui/routers/files.py
+index 0337e39e8a..67908d3adc 100644
+--- a/src/gaia/ui/routers/files.py
++++ b/src/gaia/ui/routers/files.py
+@@ -467,7 +467,13 @@ async def open_file_or_folder(request: OpenFileRequest):
+     raw_path = Path(file_path)
+     reveal = request.reveal
+ 
+-    resolved = raw_path.resolve(strict=False)
++    try:
++        resolved = raw_path.resolve(strict=False)
++    except (ValueError, OSError) as e:  # too long for the OS
++        raise HTTPException(
++            status_code=400,
++            detail=f"Invalid path: {session_environment.path_error_reason(e)}",
++        ) from e
+ 
+     # Security: restrict to user's home directory FIRST, before ANY
+     # filesystem operations (is_symlink/exists can throw PermissionError
+@@ -487,10 +493,16 @@ async def open_file_or_folder(request: OpenFileRequest):
+             raise HTTPException(
+                 status_code=400, detail="Symbolic links are not supported"
+             )
++        exists = resolved.exists()
+     except PermissionError:
+         raise HTTPException(status_code=403, detail="Access denied")
++    except OSError as e:  # POSIX resolve() lets a too-long path through
++        raise HTTPException(
++            status_code=400,
++            detail=f"Invalid path: {session_environment.path_error_reason(e)}",
++        ) from e
+ 
+-    if not resolved.exists():
++    if not exists:
+         raise HTTPException(status_code=404, detail="Path not found")
+ 
+     if request.launch:
+diff --git a/src/gaia/ui/routers/memory.py b/src/gaia/ui/routers/memory.py
+index db3f790d8e..bf77cca111 100644
+--- a/src/gaia/ui/routers/memory.py
++++ b/src/gaia/ui/routers/memory.py
+@@ -349,7 +349,7 @@ def list_knowledge(
+         pattern="^(updated_at|confidence|created_at|category|context|content|use_count)$",
+     ),
+     order: str = Query("desc", pattern="^(asc|desc)$"),
+-    offset: int = Query(0, ge=0),
++    offset: int = Query(0, ge=0, le=2**63 - 1),
+     limit: int = Query(50, ge=1, le=200),
+     about_user: bool = Query(
+         False,
+diff --git a/src/gaia/ui/routers/sessions.py b/src/gaia/ui/routers/sessions.py
+index cdf52a5fcf..de7ff96962 100644
+--- a/src/gaia/ui/routers/sessions.py
++++ b/src/gaia/ui/routers/sessions.py
+@@ -209,9 +209,15 @@ def _reject_unknown_agent_type(agent_type: str | None) -> None:
+     )
+ 
+ 
++# An offset past SQLite's integer range can't reach the query: it would 500.
++SQLITE_INT_MAX = 2**63 - 1
++
++
+ @router.get("/api/sessions", response_model=SessionListResponse)
+ async def list_sessions(
+-    limit: int = 50, offset: int = 0, db: ChatDatabase = Depends(get_db)
++    limit: int = 50,
++    offset: int = Query(0, le=SQLITE_INT_MAX),
++    db: ChatDatabase = Depends(get_db),
+ ):
+     """List all chat sessions."""
+     limit = max(1, min(limit, 200))
+@@ -575,7 +581,7 @@ async def mark_session_read(session_id: str, db: ChatDatabase = Depends(get_db))
+ async def get_messages(
+     session_id: str,
+     limit: int = 100,
+-    offset: int = 0,
++    offset: int = Query(0, le=SQLITE_INT_MAX),
+     db: ChatDatabase = Depends(get_db),
+ ):
+     """Get messages for a session."""
+diff --git a/src/gaia/ui/session_environment.py b/src/gaia/ui/session_environment.py
+index 748dc4e9b7..a942efa550 100644
+--- a/src/gaia/ui/session_environment.py
++++ b/src/gaia/ui/session_environment.py
+@@ -34,6 +34,15 @@ class RelayedSwitchError(RuntimeError):
+     """The Internet switch is saved, but the relayed turn running now wasn't told."""
+ 
+ 
++def _shorten(path: str) -> str:
++    return path if len(path) <= 120 else path[:120] + "…"
++
++
++def path_error_reason(error: Exception) -> str:
++    """Why a path failed, without the path: POSIX errors repeat it in full."""
++    return getattr(error, "strerror", None) or str(error)
++
++
+ def _norm(path: str) -> str:
+     return os.path.normcase(os.path.realpath(os.path.expanduser(path)))
+ 
+@@ -361,9 +370,18 @@ def check_folder(path: str) -> Path:
+     """
+     from ._chat_helpers import _unsafe_directory_grant_reason
+ 
+-    target = Path(os.path.expanduser(path)).resolve()
+-    if not target.is_dir():
+-        raise EnvironmentChangeError(f"{target} is not a folder on this PC.")
++    try:
++        target = Path(os.path.expanduser(path)).resolve()
++        is_dir = target.is_dir()
++    except (ValueError, OSError) as e:  # a null byte, or a path too long for the OS
++        raise EnvironmentChangeError(
++            f"{_shorten(path)!r} is not a path this PC can open: "
++            f"{path_error_reason(e)}."
++        ) from e
++    if not is_dir:
++        raise EnvironmentChangeError(
++            f"{_shorten(str(target))} is not a folder on this PC."
++        )
+     reason = _unsafe_directory_grant_reason(target)
+     if reason:
+         raise EnvironmentChangeError(

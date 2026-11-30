@@ -1,0 +1,308 @@
+diff --git a/docs/guides/agent-ui.mdx b/docs/guides/agent-ui.mdx
+index 3c7c9d8d7b..bc1e498805 100644
+--- a/docs/guides/agent-ui.mdx
++++ b/docs/guides/agent-ui.mdx
+@@ -515,7 +515,8 @@ system settings, the dots hold still.
+   chat is remembered as usual, and a click makes it private. While the chat is
+   private the button is filled and shows a crossed-out eye, the same eye that
+   marks the chat in the sidebar, and a click turns private off. A private chat
+-  isn't saved to memory. To keep a new chat's first message out too, turn on
++  isn't saved to memory and can't change or erase what is already there. To
++  keep a new chat's first message out too, turn on
+   **Private** next to the message box before you send it.
+ - **While GAIA works** the reply builds up as a timeline. Short notes GAIA
+   writes before a tool call ("I'll check the forecast first") appear in full,
+diff --git a/src/gaia/agents/base/agent.py b/src/gaia/agents/base/agent.py
+index af16b0443e..78fbbe8389 100644
+--- a/src/gaia/agents/base/agent.py
++++ b/src/gaia/agents/base/agent.py
+@@ -423,10 +423,13 @@ def effective_skill_body(agent, skill) -> str:
+                 len(resolved.applied),
+                 resolved.token_delta,
+             )
+-            try:
+-                store.touch_deltas(resolved.applied)
+-            except Exception:  # noqa: BLE001 - telemetry must not break a turn
+-                logger.debug("[SkillDeltas] touch_deltas failed", exc_info=True)
++            from gaia.agents.base.memory_privacy import memory_writes_refused
++
++            if not memory_writes_refused(agent):
++                try:
++                    store.touch_deltas(resolved.applied)
++                except Exception:  # noqa: BLE001 - telemetry must not break a turn
++                    logger.debug("[SkillDeltas] touch_deltas failed", exc_info=True)
+ 
+         cache[key] = resolved.body
+         return resolved.body
+diff --git a/src/gaia/agents/base/memory.py b/src/gaia/agents/base/memory.py
+index 32f1d5bcbc..14d7d8b121 100644
+--- a/src/gaia/agents/base/memory.py
++++ b/src/gaia/agents/base/memory.py
+@@ -71,6 +71,10 @@ import numpy as np
+ from gaia.agents.base import turn_metrics
+ from gaia.agents.base.console import SilentConsole
+ from gaia.agents.base.history import MEMORY_CONTEXT_HEADER, frame_user_message
++from gaia.agents.base.memory_privacy import (  # noqa: F401  # pylint: disable=unused-import
++    memory_off_reason,
++    memory_writes_refused,
++)
+ from gaia.agents.base.memory_store import (
+     CONSOLIDATION_MIN_TURNS,
+     EXTRACTABLE_CATEGORIES,
+@@ -955,17 +959,23 @@ WRITE_FAILURE_INDEX = "index"  # vector stored, not in this session's index
+ WRITE_FAILURE_STORE = "store"  # row not saved at all
+ 
+ 
+-def memory_off_reason(agent) -> str:
+-    """Why *agent* is not storing memory, in words the user can act on."""
+-    reason = getattr(agent, "_incognito_reason", None)
+-    if reason == "private":
+-        return "This is a private chat, so nothing is saved to memory."
+-    if reason == "memory_off":
+-        return (
+-            "Memory is turned off in Settings, so nothing is saved. "
+-            "It can be turned back on there."
+-        )
+-    return "Memory is off for this session, so nothing is saved."
++#: Where the user can still make a change a chat may not, by what was refused.
++_REFUSED_CHANGE_REMEDY = {
++    "updated": " Nothing was updated; the user can change it on the Memory page.",
++    "erased": " Nothing was erased; the user can erase it on the Memory page.",
++}
++
++
++def _writes_refused_result(agent, done: str) -> Optional[dict]:
++    """The tool result for a memory change refused now, or None."""
++    reason = memory_writes_refused(agent)
++    if reason is None:
++        return None
++    remedy = _REFUSED_CHANGE_REMEDY.get(done, "")
++    return {
++        "status": "skipped",
++        "message": f"{reason}{remedy} Don't tell the user it was {done}.",
++    }
+ 
+ 
+ _REEMBED_HINT = (
+@@ -2473,7 +2483,7 @@ class MemoryMixin(ProceduralMemoryMixin):
+         results = [all_items[kid] for kid in final_ids]
+ 
+         # Step 6: Bump confidence + use_count on recalled items.
+-        if count_as_use:
++        if count_as_use and not memory_writes_refused(self):
+             store.count_use(results)
+ 
+         return results
+@@ -4060,7 +4070,7 @@ class MemoryMixin(ProceduralMemoryMixin):
+             # In-session first, so a failed persist below still can't repeat
+             # the item on the next turn.
+             self._reminders_surfaced.add(item["id"])
+-            if getattr(self, "_incognito", False):
++            if memory_writes_refused(self):
+                 continue
+             try:
+                 self._memory_store.update(item["id"], reminded_at=now_iso)
+@@ -4283,7 +4293,7 @@ class MemoryMixin(ProceduralMemoryMixin):
+             # Run deferred LLM startup tasks on first real query (after self.chat
+             # exists). Not in a private or memory-off turn: upkeep sends existing
+             # memories to this turn's model, so it waits for a memory-on turn.
+-            if not getattr(self, "_incognito", False) and getattr(
++            if not memory_writes_refused(self) and getattr(
+                 self, "_memory_post_init_pending", False
+             ):
+                 self._memory_post_init_pending = False
+@@ -4380,9 +4390,9 @@ class MemoryMixin(ProceduralMemoryMixin):
+ 
+             # Log to tool_history before re-raising
+             try:
+-                if getattr(self, "_memory_store", None) is not None and not getattr(
+-                    self, "_incognito", False
+-                ):
++                if getattr(
++                    self, "_memory_store", None
++                ) is not None and not memory_writes_refused(self):
+                     self._memory_store.log_tool_call(
+                         session_id=self.memory_session_id,
+                         tool_name=tool_name,
+@@ -4418,9 +4428,9 @@ class MemoryMixin(ProceduralMemoryMixin):
+         # Log to tool_history
+         try:
+             with turn_metrics.span("memory_tool_log", tool=tool_name):
+-                if getattr(self, "_memory_store", None) is not None and not getattr(
+-                    self, "_incognito", False
+-                ):
++                if getattr(
++                    self, "_memory_store", None
++                ) is not None and not memory_writes_refused(self):
+                     self._memory_store.log_tool_call(
+                         session_id=self.memory_session_id,
+                         tool_name=tool_name,
+@@ -4772,7 +4782,7 @@ class MemoryMixin(ProceduralMemoryMixin):
+         store = getattr(self, "_memory_store", None)
+         turn_erase_count = getattr(self, "_turn_erase_count", None)
+         return (
+-            getattr(self, "_incognito", False)
++            memory_writes_refused(self) is not None
+             or store is None
+             # This turn began before the user erased all of memory.
+             or (turn_erase_count is not None and store.erased_since(turn_erase_count))
+@@ -5349,7 +5359,7 @@ class MemoryMixin(ProceduralMemoryMixin):
+         """
+         if getattr(self, "_memory_store", None) is None:
+             return
+-        if getattr(self, "_incognito", False):
++        if memory_writes_refused(self):
+             return
+ 
+         # Use original (pre-augmentation) user text for storage.
+@@ -5769,11 +5779,8 @@ class MemoryMixin(ProceduralMemoryMixin):
+             """
+             if (gone := _store_gone()) is not None:
+                 return gone
+-            if getattr(mixin, "_incognito", False):
+-                return {
+-                    "status": "skipped",
+-                    "message": memory_off_reason(mixin),
+-                }
++            if (refused := _writes_refused_result(mixin, "stored")) is not None:
++                return refused
+             if not fact or not fact.strip():
+                 return {"status": "error", "message": "fact must not be empty."}
+ 
+@@ -6119,6 +6126,8 @@ class MemoryMixin(ProceduralMemoryMixin):
+             """Update an existing memory entry by ID. Only non-empty fields change. reminded_at is maintained for you — do not set it after mentioning an item."""
+             if (gone := _store_gone()) is not None:
+                 return gone
++            if (refused := _writes_refused_result(mixin, "updated")) is not None:
++                return refused
+             kwargs = {}
+             if content:
+                 if not content.strip():
+@@ -6229,6 +6238,8 @@ class MemoryMixin(ProceduralMemoryMixin):
+             """Remove one memory: its ID from recall, or the user's words for it (e.g. 'allergic to shellfish'). Words erase only the one memory they clearly match; otherwise nothing is erased and the matching IDs come back. To erase all memory, use forget_everything."""
+             if (gone := _store_gone()) is not None:
+                 return gone
++            if (refused := _writes_refused_result(mixin, "erased")) is not None:
++                return refused
+             ctx = mixin._memory_context
+             contexts = None if ctx == "global" else (ctx, "global")
+             try:
+@@ -6329,6 +6340,8 @@ class MemoryMixin(ProceduralMemoryMixin):
+             """Erase all of memory in one call: every fact, preference and reminder, sensitive ones included, and stored past conversations. Use for 'forget everything about me' or 'delete all my data'; for one topic use forget. Cannot be undone."""
+             if (gone := _store_gone()) is not None:
+                 return gone
++            if (refused := _writes_refused_result(mixin, "erased")) is not None:
++                return refused
+             try:
+                 cleared = mixin._memory_store.clear_all()
+             except MemoryScrubError as e:
+diff --git a/src/gaia/agents/base/memory_privacy.py b/src/gaia/agents/base/memory_privacy.py
+new file mode 100644
+index 0000000000..94a0f392cd
+--- /dev/null
++++ b/src/gaia/agents/base/memory_privacy.py
+@@ -0,0 +1,30 @@
++# Copyright(C) 2025-2026 Advanced Micro Devices, Inc. All rights reserved.
++# SPDX-License-Identifier: MIT
++"""Whether an agent may change memory now: the one check every writer asks."""
++
++from typing import Optional
++
++
++def memory_off_reason(agent) -> str:
++    """Why *agent* is not storing memory, in words the user can act on."""
++    reason = getattr(agent, "_incognito_reason", None)
++    if reason == "private":
++        return "This is a private chat, so nothing is saved to memory."
++    if reason == "memory_off":
++        return (
++            "Memory is turned off in Settings, so nothing is saved. "
++            "It can be turned back on there."
++        )
++    return "Memory is off for this session, so nothing is saved."
++
++
++def memory_writes_refused(agent) -> Optional[str]:
++    """Why *agent* may not change memory now, or None.
++
++    Every memory writer goes through this: the memory tools, extraction,
++    lessons, procedures and use counts. A private chat or memory-off changes
++    nothing stored, not even by reading it.
++    """
++    if getattr(agent, "_incognito", False):
++        return memory_off_reason(agent)
++    return None
+diff --git a/src/gaia/agents/base/procedural_memory.py b/src/gaia/agents/base/procedural_memory.py
+index 76f1115ac0..060ba8b38a 100644
+--- a/src/gaia/agents/base/procedural_memory.py
++++ b/src/gaia/agents/base/procedural_memory.py
+@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
+ 
+ import numpy as np
+ 
++from gaia.agents.base.memory_privacy import memory_writes_refused
+ from gaia.agents.base.skill_synthesis import (
+     MIN_OUTCOMES_TO_RETIRE,
+     DistilledProcedure,
+@@ -400,7 +401,7 @@ class ProceduralMemoryMixin:
+ 
+         # Stamp last_used_at so `gaia memory status` can report reuse. Telemetry
+         # only — a write hiccup must not crash the turn or drop the recall.
+-        if recalled_ids:
++        if recalled_ids and not memory_writes_refused(self):
+             try:
+                 store.touch_skills(recalled_ids)
+             except Exception as e:
+@@ -594,7 +595,7 @@ class ProceduralMemoryMixin:
+         decisions = getattr(self, "_turn_person_decisions", None)
+         self._turn_person_decisions = None
+         store = getattr(self, "_memory_store", None)
+-        if not decisions or store is None or getattr(self, "_incognito", False):
++        if not decisions or store is None or memory_writes_refused(self):
+             return
+         in_context = set(getattr(self, "_recalled_skill_ids", None) or [])
+         by_outcome: Dict[bool, List[str]] = {True: [], False: []}
+diff --git a/src/gaia/agents/tools/skill_learning_tools.py b/src/gaia/agents/tools/skill_learning_tools.py
+index 610ea50d77..486f938d5c 100644
+--- a/src/gaia/agents/tools/skill_learning_tools.py
++++ b/src/gaia/agents/tools/skill_learning_tools.py
+@@ -157,11 +157,11 @@ class SkillLearningToolsMixin:
+                     "would be forgotten at the end of this session, so nothing "
+                     "was stored."
+                 )
+-            if getattr(agent, "_incognito", False):
+-                from gaia.agents.base.memory import memory_off_reason
++            from gaia.agents.base.memory_privacy import memory_writes_refused
+ 
++            if (refused := memory_writes_refused(agent)) is not None:
+                 return _failure(
+-                    f"{memory_off_reason(agent)} Ask the user to repeat the "
++                    f"{refused} Ask the user to repeat the "
+                     "correction once memory is on if they want it to stick."
+                 )
+             # The off-switch means "no learned changes", not "learn silently
+diff --git a/src/gaia/skills/context.py b/src/gaia/skills/context.py
+index d498e726eb..a4baa71b8f 100644
+--- a/src/gaia/skills/context.py
++++ b/src/gaia/skills/context.py
+@@ -684,15 +684,15 @@ class SkillPreferences:
+         return self._store.get(self._call.skill_name)
+ 
+     def _skipped(self) -> Optional[PreferenceWrite]:
+-        agent = self._call.agent
+-        if not getattr(agent, "_incognito", False):
+-            return None
+-        from gaia.agents.base.memory import memory_off_reason
++        from gaia.agents.base.memory_privacy import memory_writes_refused
+ 
++        reason = memory_writes_refused(self._call.agent)
++        if reason is None:
++            return None
+         return PreferenceWrite(
+             saved=False,
+             preferences=self.get(),
+-            note=f"{memory_off_reason(agent)} The preference was not saved.",
++            note=f"{reason} The preference was not saved.",
+         )
+ 
+     def update(self, changes: Dict[str, Any]) -> PreferenceWrite:

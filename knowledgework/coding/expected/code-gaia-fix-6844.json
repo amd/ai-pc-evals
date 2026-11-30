@@ -1,0 +1,19 @@
+{
+ "win32": [
+  "tests/unit/agents/test_repeated_edit.py::TestLegitimateRepeatsStillRun::test_a_different_edit_to_the_same_file_runs[file_io]",
+  "tests/unit/agents/test_repeated_edit.py::TestLegitimateRepeatsStillRun::test_a_different_edit_to_the_same_file_runs[file_search]",
+  "tests/unit/agents/test_repeated_edit.py::TestLegitimateRepeatsStillRun::test_a_refused_edit_does_not_count_as_applied[file_io]",
+  "tests/unit/agents/test_repeated_edit.py::TestLegitimateRepeatsStillRun::test_a_refused_edit_does_not_count_as_applied[file_search]",
+  "tests/unit/agents/test_repeated_edit.py::TestLegitimateRepeatsStillRun::test_the_same_edit_in_a_later_turn_runs[file_io]",
+  "tests/unit/agents/test_repeated_edit.py::TestLegitimateRepeatsStillRun::test_the_same_edit_in_a_later_turn_runs[file_search]",
+  "tests/unit/agents/test_repeated_edit.py::TestLegitimateRepeatsStillRun::test_the_same_edit_to_another_file_runs[file_io]",
+  "tests/unit/agents/test_repeated_edit.py::TestLegitimateRepeatsStillRun::test_the_same_edit_to_another_file_runs[file_search]",
+  "tests/unit/agents/test_repeated_edit.py::TestRefusedBeforeConfirmation::test_a_repeated_edit_never_reaches_the_prompt",
+  "tests/unit/agents/test_repeated_edit.py::TestTheSameEditTwiceInOneTurn::test_a_dry_run_does_not_count_as_applied",
+  "tests/unit/agents/test_repeated_edit.py::TestTheSameEditTwiceInOneTurn::test_edit_python_file_refuses_a_repeat_too",
+  "tests/unit/agents/test_repeated_edit.py::TestTheSameEditTwiceInOneTurn::test_the_refusal_says_what_a_repeat_would_do_and_what_to_do[file_io]",
+  "tests/unit/agents/test_repeated_edit.py::TestTheSameEditTwiceInOneTurn::test_the_refusal_says_what_a_repeat_would_do_and_what_to_do[file_search]",
+  "tests/unit/agents/test_repeated_edit.py::TestTheSameEditTwiceInOneTurn::test_the_second_milk_edit_is_refused_and_the_file_keeps_one_oat[file_io]",
+  "tests/unit/agents/test_repeated_edit.py::TestTheSameEditTwiceInOneTurn::test_the_second_milk_edit_is_refused_and_the_file_keeps_one_oat[file_search]"
+ ]
+}

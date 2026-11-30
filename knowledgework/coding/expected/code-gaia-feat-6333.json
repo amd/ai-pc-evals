@@ -1,0 +1,31 @@
+{
+ "win32": [
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_agent_that_failed_to_load_is_unknown",
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_flagship_only_flag_at_its_default_is_allowed",
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_flagship_only_flags_are_rejected[flag0]",
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_flagship_only_flags_are_rejected[flag1]",
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_flagship_only_flags_are_rejected[flag2]",
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_flagship_only_flags_are_rejected[flag3]",
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_flagship_only_flags_are_rejected[flag4]",
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_flagship_only_flags_are_rejected[flag5]",
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_flagship_only_flags_are_rejected[flag6]",
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_flagship_only_flags_are_rejected[flag7]",
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_flagship_only_flags_are_rejected[flag8]",
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_flagship_only_flags_are_rejected[flag9]",
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_registered_but_broken_agent",
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_unknown_id_fails_before_any_model_load",
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_unknown_id_list_matches_agent_status",
+  "tests/unit/test_chat_agent_flag.py::TestFailsLoudly::test_unknown_id_lists_registered_ids",
+  "tests/unit/test_chat_agent_flag.py::TestFlagshipPathUnchanged::test_default_and_gaia_skip_the_registry_runner[None]",
+  "tests/unit/test_chat_agent_flag.py::TestFlagshipPathUnchanged::test_default_and_gaia_skip_the_registry_runner[gaia]",
+  "tests/unit/test_chat_agent_flag.py::TestFlagshipPathUnchanged::test_gaia_with_flagship_flags_is_not_rejected",
+  "tests/unit/test_chat_agent_flag.py::TestRunsRegisteredAgent::test_cli_flags_reach_the_constructor",
+  "tests/unit/test_chat_agent_flag.py::TestRunsRegisteredAgent::test_config_default_model_does_not_override_the_agents_own",
+  "tests/unit/test_chat_agent_flag.py::TestRunsRegisteredAgent::test_explicit_model_wins_over_config_default",
+  "tests/unit/test_chat_agent_flag.py::TestRunsRegisteredAgent::test_failed_query_exits_non_zero",
+  "tests/unit/test_chat_agent_flag.py::TestRunsRegisteredAgent::test_interactive_eof_exits_cleanly",
+  "tests/unit/test_chat_agent_flag.py::TestRunsRegisteredAgent::test_interactive_loop_until_quit",
+  "tests/unit/test_chat_agent_flag.py::TestRunsRegisteredAgent::test_list_tools_does_not_run_a_query",
+  "tests/unit/test_chat_agent_flag.py::TestRunsRegisteredAgent::test_one_shot_query_reaches_the_custom_agent"
+ ]
+}

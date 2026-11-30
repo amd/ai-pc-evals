@@ -1,0 +1,69 @@
+diff --git a/docs/reference/api-spec.mdx b/docs/reference/api-spec.mdx
+index 226d7424b6..6b77067e31 100644
+--- a/docs/reference/api-spec.mdx
++++ b/docs/reference/api-spec.mdx
+@@ -44,9 +44,6 @@ External Client → FastAPI Server → GAIA Agents → Lemonade LLM Backend
+       "backend": "lemonade",
+       "model": "Gemma-4-E4B-it-GGUF",
+       "url": "http://localhost:13305/api/v1"
+-    },
+-    "rag": {
+-      "status": "not_configured"
+     }
+   }
+ }
+@@ -54,8 +51,8 @@ External Client → FastAPI Server → GAIA Agents → Lemonade LLM Backend
+ 
+ The endpoint returns HTTP 200 while the GAIA API process is serving requests.
+ The top-level `status` is `ok` only when Lemonade has an LLM loaded, and
+-`degraded` when the LLM component is `unavailable` or `error`. RAG reports
+-`not_configured` until the document API is enabled.
++`degraded` when the LLM component is `unavailable` or `error`. The API server
++has no document (RAG) stack, so `/health` lists no RAG component.
+ 
+ GAIA reads loaded-model state from Lemonade's `/api/v1/health` endpoint with a
+ 350 ms timeout. The `/api/v1/models` catalog is not used for readiness because
+diff --git a/docs/spec/api-server.mdx b/docs/spec/api-server.mdx
+index d06a3c460c..a0c9ad05d0 100644
+--- a/docs/spec/api-server.mdx
++++ b/docs/spec/api-server.mdx
+@@ -349,8 +349,7 @@ async def health_check():
+                     "backend": "lemonade",
+                     "model": "Gemma-4-E4B-it-GGUF",
+                     "url": "http://localhost:13305/api/v1"
+-                },
+-                "rag": {"status": "not_configured"}
++                }
+             }
+         }
+     """
+@@ -361,7 +360,6 @@ async def health_check():
+         "components": {
+             "api": {"status": "ready"},
+             "llm": llm,
+-            "rag": {"status": "not_configured"},
+         },
+     }
+ ```
+diff --git a/src/gaia/api/openai_server.py b/src/gaia/api/openai_server.py
+index 17a1a469ba..ae268d9daa 100644
+--- a/src/gaia/api/openai_server.py
++++ b/src/gaia/api/openai_server.py
+@@ -686,8 +686,7 @@ async def health_check():
+                     "backend": "lemonade",
+                     "model": "Gemma-4-E4B-it-GGUF",
+                     "url": "http://localhost:<port>/api/v1"
+-                },
+-                "rag": {"status": "not_configured"}
++                }
+             }
+         }
+         ```
+@@ -699,7 +698,6 @@ async def health_check():
+         "components": {
+             "api": {"status": "ready"},
+             "llm": llm,
+-            "rag": {"status": "not_configured"},
+         },
+     }
+ 

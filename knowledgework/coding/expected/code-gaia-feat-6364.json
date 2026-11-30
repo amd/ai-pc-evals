@@ -1,0 +1,32 @@
+{
+ "win32": [
+  "tests/unit/rag/test_json_records.py::TestMisconfiguration::test_content_fields_are_required[None]",
+  "tests/unit/rag/test_json_records.py::TestMisconfiguration::test_content_fields_are_required[bodyText]",
+  "tests/unit/rag/test_json_records.py::TestMisconfiguration::test_content_fields_are_required[fields0]",
+  "tests/unit/rag/test_json_records.py::TestMisconfiguration::test_content_fields_that_match_nothing",
+  "tests/unit/rag/test_json_records.py::TestMisconfiguration::test_empty_array",
+  "tests/unit/rag/test_json_records.py::TestMisconfiguration::test_metadata_fields_must_be_a_list",
+  "tests/unit/rag/test_json_records.py::TestMisconfiguration::test_missing_path_names_the_keys_it_found",
+  "tests/unit/rag/test_json_records.py::TestMisconfiguration::test_nested_missing_path",
+  "tests/unit/rag/test_json_records.py::TestMisconfiguration::test_non_object_records",
+  "tests/unit/rag/test_json_records.py::TestMisconfiguration::test_oversized_metadata_header",
+  "tests/unit/rag/test_json_records.py::TestMisconfiguration::test_path_through_a_non_object",
+  "tests/unit/rag/test_json_records.py::TestMisconfiguration::test_path_to_a_non_array",
+  "tests/unit/rag/test_json_records.py::TestMisconfiguration::test_top_level_object_without_a_path",
+  "tests/unit/rag/test_json_records.py::TestRecords::test_a_body_line_that_looks_like_a_marker_stays_in_its_record",
+  "tests/unit/rag/test_json_records.py::TestRecords::test_a_long_record_repeats_its_metadata_on_every_chunk",
+  "tests/unit/rag/test_json_records.py::TestRecords::test_a_marker_on_its_own_line_does_not_split_the_record",
+  "tests/unit/rag/test_json_records.py::TestRecords::test_a_marker_on_the_last_line_stays_in_its_record[=== JSON record 9 ===]",
+  "tests/unit/rag/test_json_records.py::TestRecords::test_a_marker_on_the_last_line_stays_in_its_record[text\\n=== JSON record 9 ===]",
+  "tests/unit/rag/test_json_records.py::TestRecords::test_each_record_is_chunked_with_its_own_metadata",
+  "tests/unit/rag/test_json_records.py::TestRecords::test_multiline_metadata_stays_on_one_line",
+  "tests/unit/rag/test_json_records.py::TestRecords::test_multiple_content_fields_and_structured_values",
+  "tests/unit/rag/test_json_records.py::TestRecords::test_no_metadata_fields",
+  "tests/unit/rag/test_json_records.py::TestRecords::test_records_never_share_a_chunk",
+  "tests/unit/rag/test_json_records.py::TestRecords::test_records_without_content_are_skipped_not_fatal",
+  "tests/unit/rag/test_json_records.py::TestWithoutLoader::test_loader_changes_the_cache_key",
+  "tests/unit/rag/test_json_records.py::TestWithoutLoader::test_no_loader_keeps_existing_cache_keys",
+  "tests/unit/rag/test_json_records.py::TestWithoutLoader::test_plain_json_is_still_one_flattened_document",
+  "tests/unit/rag/test_json_records.py::TestWithoutLoader::test_reindex_from_cache_keeps_records"
+ ]
+}

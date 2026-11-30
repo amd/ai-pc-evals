@@ -1,0 +1,20 @@
+{
+ "win32": [
+  "tests/unit/test_file_io_line_endings.py::test_a_crlf_old_content_still_matches_an_lf_file",
+  "tests/unit/test_file_io_line_endings.py::test_a_deliberate_crlf_to_lf_edit_is_kept",
+  "tests/unit/test_file_io_line_endings.py::test_a_direct_match_does_not_mix_line_endings_in_a_crlf_file",
+  "tests/unit/test_file_io_line_endings.py::test_an_lf_edit_in_a_mostly_lf_file_stays_lf[multi-line]",
+  "tests/unit/test_file_io_line_endings.py::test_an_lf_edit_in_a_mostly_lf_file_stays_lf[single-line]",
+  "tests/unit/test_file_io_line_endings.py::test_an_lf_old_content_still_matches_a_crlf_file",
+  "tests/unit/test_file_io_line_endings.py::test_edit_file_changes_only_the_edited_line",
+  "tests/unit/test_file_io_line_endings.py::test_edit_file_leaves_a_crlf_file_crlf",
+  "tests/unit/test_file_io_line_endings.py::test_edit_file_leaves_an_lf_file_lf",
+  "tests/unit/test_file_io_line_endings.py::test_edit_python_file_leaves_an_lf_file_lf",
+  "tests/unit/test_file_io_line_endings.py::test_generate_diff_of_a_crlf_file_shows_only_the_changed_line",
+  "tests/unit/test_file_io_line_endings.py::test_generate_diff_of_an_unchanged_crlf_file_has_no_changes",
+  "tests/unit/test_file_io_line_endings.py::test_replace_function_does_not_mix_line_endings_in_a_crlf_file",
+  "tests/unit/test_file_io_line_endings.py::test_replace_function_leaves_an_lf_file_lf",
+  "tests/unit/test_file_io_line_endings.py::test_write_file_round_trips_crlf_content",
+  "tests/unit/test_file_io_line_endings.py::test_write_file_round_trips_lf_content"
+ ]
+}
