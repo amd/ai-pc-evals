@@ -219,8 +219,21 @@ REFUSED = ('Unable to complete task due to LLM error: POST http://127.0.0.1:1330
 def test_gaiacode_flags_a_model_that_refused_its_first_request_and_nothing_later():
     first = json.dumps({"result": REFUSED, "is_error": True, "status": "error", "num_llm_calls": 0})
     assert "HTTP 412" in GaiaCode("m").parse(first, "", 0, False, 0.4).extra["model_unavailable"]
+    # A provider's refusal mid-task stops the run too: every later request would be refused.
     later = json.dumps({"result": REFUSED, "is_error": True, "status": "error", "num_llm_calls": 30})
-    assert "model_unavailable" not in GaiaCode("m").parse(later, "", 0, False, 900.0).extra  # it worked, then failed
+    assert "HTTP 412" in GaiaCode("m").parse(later, "", 0, False, 900.0).extra["model_unavailable"]
+    for code in (401, 402, 403, 429):
+        said = f"Unable to complete task due to LLM error: POST http://x/v1/chat/completions returned HTTP {code}: no"
+        assert GaiaCode("m").parse(json.dumps({"result": said, "is_error": True, "num_llm_calls": 5}),
+                                   "", 0, False, 9.0).extra.get("model_unavailable"), code
+    # Any other model error after the model worked is the agent's run failing (a request over the window).
+    other = json.dumps({"result": "Unable to complete task due to LLM error: returned HTTP 400: context too long",
+                        "is_error": True, "status": "error", "num_llm_calls": 30})
+    assert "model_unavailable" not in GaiaCode("m").parse(other, "", 0, False, 900.0).extra
+    # The model's own words about billing are never read for this.
+    said = json.dumps({"result": "STATUS: NOT DONE. The account is suspended in the fixture.", "is_error": True,
+                       "num_llm_calls": 3})
+    assert "model_unavailable" not in GaiaCode("m").parse(said, "", 0, False, 9.0).extra
 
 
 def test_a_model_that_refuses_the_first_request_stops_the_run_and_fails_nothing(tmp_path, monkeypatch):
@@ -233,7 +246,7 @@ def test_a_model_that_refuses_the_first_request_stops_the_run_and_fails_nothing(
     agent = Refused([(REFUSED, "gaiacode ended with status 'error'")])
     results = _run(tmp_path, monkeypatch, agent, lambda url, timeout=10.0: None)
     assert agent.ran == ["verify-01"]
-    assert results["verify-01"]["error_kind"] == "unavailable" and "refused its first request" in results["verify-01"]["error"]
+    assert results["verify-01"]["error_kind"] == "unavailable" and "refused a request" in results["verify-01"]["error"]
     assert results["verify-02"]["error_kind"] == "unavailable" and results["verify-02"]["not_run"] is True
     assert "HTTP 412" in results["verify-02"]["error"]
 
@@ -360,7 +373,20 @@ def test_a_run_recorded_before_the_check_still_counts_a_lost_server_as_not_measu
     assert not rows[a]["measured"] and "could not reach" in rows[a]["server_lost"]
     assert rows[b]["measured"] and not rows[b]["server_lost"]  # its own words are never read for this
     assert not rows[c]["measured"] and "refused" in rows[c]["server_lost"]
-    assert rows[d]["measured"]  # the model answered before it failed: a fail
+    assert not rows[d]["measured"] and "provider refused" in rows[d]["server_lost"]  # refused after it worked
+
+
+def test_runs_of_two_models_stay_two_results_on_one_page(tmp_path, monkeypatch):
+    a, b = list(coding.load_spec()["tasks"])[:2]
+    deepseek = _graded(tmp_path, monkeypatch, "s1", "gaiacode", [(a, True, "")])
+    card = tmp_path / "graded" / "leg" / "s2" / "scorecard.json"
+    qwen = _graded(tmp_path, monkeypatch, "s2", "gaiacode", [(b, False, "failed")])
+    card.write_text(card.read_text(encoding="utf-8").replace('"model": "m"', '"model": "qwen"'), encoding="utf-8")
+    with pytest.raises(SystemExit, match="one agent and model"):
+        coding_report.sittings_report([deepseek, qwen])
+    page = coding_report.html_page([coding_report.report(deepseek), coding_report.report(qwen)],
+                                   note="A full run on DeepSeek is still owed.")
+    assert "never merged into one rate" in page and "A full run on DeepSeek is still owed." in page
 
 
 def test_sittings_are_of_one_suite(tmp_path, monkeypatch):
