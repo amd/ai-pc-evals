@@ -1,0 +1,31 @@
+{
+ "win32": [
+  "tests/unit/cli/test_cli_schedule.py::test_add_accepts_notification_sink_on_windows",
+  "tests/unit/cli/test_cli_schedule.py::test_add_default_sink_without_to_has_empty_sink_args",
+  "tests/unit/cli/test_cli_schedule.py::test_add_prompt_constructs_schedule_from_parsed_args",
+  "tests/unit/cli/test_cli_schedule.py::test_add_rejects_both_skill_and_prompt",
+  "tests/unit/cli/test_cli_schedule.py::test_add_rejects_undeliverable_sink[sink_argv0---to]",
+  "tests/unit/cli/test_cli_schedule.py::test_add_rejects_undeliverable_sink[sink_argv1-unknown sink]",
+  "tests/unit/cli/test_cli_schedule.py::test_add_rejects_undeliverable_sink[sink_argv2-requires a path]",
+  "tests/unit/cli/test_cli_schedule.py::test_add_requires_exactly_one_of_skill_or_prompt",
+  "tests/unit/cli/test_cli_schedule.py::test_add_requires_name_and_cron",
+  "tests/unit/cli/test_cli_schedule.py::test_add_skill_variant_is_rejected",
+  "tests/unit/cli/test_cli_schedule.py::test_add_with_a_taken_name_exits_1_with_one_line_not_a_traceback",
+  "tests/unit/cli/test_cli_schedule.py::test_an_unknown_schedule_name_exits_1_with_one_line_not_a_traceback[pause]",
+  "tests/unit/cli/test_cli_schedule.py::test_an_unknown_schedule_name_exits_1_with_one_line_not_a_traceback[remove]",
+  "tests/unit/cli/test_cli_schedule.py::test_an_unknown_schedule_name_exits_1_with_one_line_not_a_traceback[resume]",
+  "tests/unit/cli/test_cli_schedule.py::test_an_unknown_schedule_name_exits_1_with_one_line_not_a_traceback[run]",
+  "tests/unit/cli/test_cli_schedule.py::test_an_unknown_schedule_name_exits_1_with_one_line_not_a_traceback[show]",
+  "tests/unit/cli/test_cli_schedule.py::test_daemon_dispatches_with_no_extra_args",
+  "tests/unit/cli/test_cli_schedule.py::test_list_empty_prints_hint",
+  "tests/unit/cli/test_cli_schedule.py::test_list_paused_schedule_skips_next_fire_lookup",
+  "tests/unit/cli/test_cli_schedule.py::test_list_prints_enabled_schedule_with_next_fire",
+  "tests/unit/cli/test_cli_schedule.py::test_no_subcommand_prints_usage_hint_to_stderr",
+  "tests/unit/cli/test_cli_schedule.py::test_pause_disables_named_schedule",
+  "tests/unit/cli/test_cli_schedule.py::test_remove_dispatches_name_from_parsed_args",
+  "tests/unit/cli/test_cli_schedule.py::test_resume_enables_named_schedule",
+  "tests/unit/cli/test_cli_schedule.py::test_run_fires_schedule_and_marks_run_with_next_fire_time",
+  "tests/unit/cli/test_cli_schedule.py::test_show_prints_prompt_target",
+  "tests/unit/cli/test_cli_schedule.py::test_show_prints_skill_target"
+ ]
+}

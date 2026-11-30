@@ -1,0 +1,231 @@
+diff --git a/docs/guides/custom-agent.mdx b/docs/guides/custom-agent.mdx
+index d9bdaab550..9dddcb4944 100644
+--- a/docs/guides/custom-agent.mdx
++++ b/docs/guides/custom-agent.mdx
+@@ -124,6 +124,18 @@ def __init__(self, **kwargs):
+ 
+ Alternatively, create a companion `agent.yaml` next to `agent.py` with a `models:` list — the registry reads that list as an ordered preference. The sidecar only honours the `models:` key; any other top-level key is ignored.
+ 
++### Running it from the CLI
++
++`gaia agent status` lists every agent the registry discovered. Pass that id to `gaia chat --agent` to run the agent from the terminal:
++
++```bash
++gaia agent status                                    # my-python-agent should be listed
++gaia chat --agent my-python-agent -q "Greet Ada"     # one question, then exit
++gaia chat --agent my-python-agent                    # interactive; /quit to exit
++```
++
++An unknown id fails and lists the ids that are registered. An agent that is listed but fails to construct reports the error and points at `gaia agent health <id>`. The flagship's document and indexing flags (`--index`, `--watch`, `--allowed-paths`, …) are rejected with `--agent`, since your agent doesn't read them.
++
+ ---
+ 
+ ## Using GAIA connectors
+diff --git a/docs/reference/cli.mdx b/docs/reference/cli.mdx
+index 715e412fcd..f876a5ea32 100644
+--- a/docs/reference/cli.mdx
++++ b/docs/reference/cli.mdx
+@@ -1046,6 +1046,7 @@ on stderr.
+ | Option | Type | Default | Description |
+ |--------|------|---------|-------------|
+ | `--query, -q` | string | - | Single query to execute |
++| `--agent` | string | flagship | Run a registered agent instead, such as a custom agent in `~/.gaia/agents/<id>/`. Ids come from `gaia agent status`. The agent keeps its own default model; only an explicit `--model` overrides it, and `default_model` from config does not. An unknown id exits `2` and lists the registered ids. The flagship-only flags (`--index`, `--watch`, `--chunk-size`, `--max-chunks`, `--max-indexed-files`, `--max-total-chunks`, `--mcp-tool-limit`, `--allowed-paths`, `--no-learned-skills`, `--ui`) are rejected with it. See [Custom agents](/guides/custom-agent#running-it-from-the-cli) |
+ | `--model` | string | auto-selected by agent | Override the model the GAIA agent uses (`None` means let the agent pick; see `GaiaAgentConfig.model_id`). Falls back to `default_model` from config — see [Configuration](#configuration) |
+ | `--index, -i` | path(s) | - | PDF document(s) to index for RAG |
+ | `--watch, -w` | path(s) | - | Directories to monitor for new documents |
+diff --git a/src/gaia/cli.py b/src/gaia/cli.py
+index 0499fc5081..72e3e319fa 100644
+--- a/src/gaia/cli.py
++++ b/src/gaia/cli.py
+@@ -435,6 +435,13 @@ async def async_main(action, **kwargs):
+         log_manager = configure()
+         log_manager.configure_agent_console(debug=kwargs.get("debug", False))
+ 
++    # Reject an unknown --agent id before preloading a model for it.
++    agent_registry = None
++    if action == "chat" and kwargs.get("agent") not in (None, "gaia"):
++        agent_registry = _registry_with_agent(kwargs["agent"])
++        if agent_registry is None:
++            return 2
++
+     # Map actions to agent profiles for Lemonade initialization
+     # Each agent has specific model and context size requirements
+     action_to_agent = {
+@@ -488,6 +495,8 @@ async def async_main(action, **kwargs):
+                 return {"response": response, "stats": stats}
+         return {"response": response}
+     elif action == "chat":
++        if agent_registry is not None:
++            return _run_registered_agent(kwargs["agent"], kwargs, agent_registry)
+         # `gaia chat` runs the flagship; it ships as the gaia-agent-gaia wheel.
+         try:
+             from gaia_agent.agent import GaiaAgent, GaiaAgentConfig
+@@ -743,6 +752,129 @@ def run_cli(action, **kwargs):
+     return asyncio.run(async_main(action, **kwargs))
+ 
+ 
++# Flags only the flagship reads; another agent would silently ignore them.
++_FLAGSHIP_ONLY_CHAT_FLAGS = {
++    "ui": "--ui",
++    "index": "--index",
++    "watch": "--watch",
++    "chunk_size": "--chunk-size",
++    "max_chunks": "--max-chunks",
++    "allowed_paths": "--allowed-paths",
++    "max_indexed_files": "--max-indexed-files",
++    "max_total_chunks": "--max-total-chunks",
++    "mcp_tool_limit": "--mcp-tool-limit",
++    "no_learned_skills": "--no-learned-skills",
++}
++
++
++def _reject_flagship_only_flags(args) -> None:
++    """Exit 2 if ``gaia chat --agent <id>`` was given a flagship-only flag."""
++    if getattr(args, "agent", None) in (None, "gaia"):
++        return
++    defaults = vars(build_parser().parse_args(["chat"]))
++    used = [
++        flag
++        for dest, flag in _FLAGSHIP_ONLY_CHAT_FLAGS.items()
++        if getattr(args, dest, None) != defaults.get(dest)
++    ]
++    if used:
++        print(
++            f"❌ {', '.join(used)} only applies to the flagship agent, not "
++            f"--agent {args.agent}.\n"
++            "   Drop the flag, or run `gaia chat` without --agent. The Agent UI "
++            "(`gaia chat --ui`) picks agents from its own selector.",
++            file=sys.stderr,
++        )
++        sys.exit(2)
++
++
++def _registry_with_agent(agent_id: str):
++    """Return the registry the Agent UI and ``gaia agent status`` use, or
++    ``None`` after printing the registered ids when *agent_id* is not in it."""
++    from gaia.cli_agent import _build_registry
++
++    registry = _build_registry()
++    if registry.get(agent_id) is not None:
++        return registry
++    ids = sorted(reg.id for reg in registry.list())
++    print(
++        f"❌ No agent registered as '{agent_id}'. "
++        f"Registered agents: {', '.join(ids) or '(none)'}.\n"
++        "   Custom agents live in ~/.gaia/agents/<id>/agent.py; "
++        "`gaia agent status` lists every agent and its health.\n"
++        "   See https://amd-gaia.ai/docs/guides/custom-agent",
++        file=sys.stderr,
++    )
++    return None
++
++
++def _run_registered_agent(agent_id: str, kwargs: dict, registry) -> int:
++    """Run ``gaia chat --agent <id>`` on an agent *registry* already holds."""
++
++    debug = kwargs.get("debug", False)
++    create_kwargs = {
++        "use_claude": kwargs.get("use_claude", False),
++        "claude_model": kwargs.get("claude_model", DEFAULT_CLAUDE_CHAT_MODEL),
++        "base_url": kwargs.get("base_url") or resolve_lemonade_base_url(),
++        "streaming": kwargs.get("stream", False),
++        "show_prompts": kwargs.get("show_prompts", False),
++        "show_stats": kwargs.get("show_stats", False),
++        "silent_mode": not debug,
++        "debug": debug,
++    }
++    for src, dest in (
++        ("model", "model_id"),
++        ("max_steps", "max_steps"),
++        ("device", "device"),
++    ):
++        if kwargs.get(src) is not None:
++            create_kwargs[dest] = kwargs[src]
++
++    try:
++        agent = registry.create_agent(agent_id, **create_kwargs)
++    except Exception as e:
++        get_logger(__name__).debug("create_agent(%s) failed", agent_id, exc_info=True)
++        print(
++            f"❌ Agent '{agent_id}' is registered but failed to start: {e}\n"
++            f"   Run `gaia agent health {agent_id}` for details.",
++            file=sys.stderr,
++        )
++        return 1
++
++    if kwargs.get("list_tools", False):
++        agent.list_tools(verbose=True)
++        return 0
++
++    trace = kwargs.get("trace", False)
++    show_stats = kwargs.get("show_stats", False)
++
++    def _ask(text: str) -> bool:
++        result = agent.process_query(text, trace=trace)
++        if show_stats and result.get("duration"):
++            agent.console.display_stats(result)
++        return result.get("status") == "success"
++
++    query = kwargs.get("query")
++    try:
++        if query:
++            return 0 if _ask(query) else 1
++
++        print(f"{agent_id} — interactive. Enter a query, or '/quit' to exit.\n")
++        while True:
++            try:
++                text = input("You: ").strip()
++            except EOFError:
++                print()
++                return 0
++            if text in ("/quit", "/exit", "/q"):
++                return 0
++            if text:
++                _ask(text)
++    except KeyboardInterrupt:
++        print("\n\nInterrupted by user", file=sys.stderr)
++        return 130
++
++
+ def _ensure_webui_built(log=None):
+     """Rebuild the Agent UI frontend if source files are newer than dist.
+ 
+@@ -1225,6 +1357,13 @@ def build_parser():
+         type=str,
+         help="Single query to execute (defaults to interactive mode if not provided)",
+     )
++    chat_parser.add_argument(
++        "--agent",
++        metavar="ID",
++        default=None,
++        help="Run a registered agent instead of the flagship, e.g. a custom "
++        "agent in ~/.gaia/agents/<id>/. `gaia agent status` lists the ids.",
++    )
+ 
+     # Agent configuration
+     chat_parser.add_argument(
+@@ -4823,13 +4962,23 @@ def main():
+             sys.exit(1)
+         # builtin_default=None: leave args.model unset when no config default so
+         # each command keeps applying its own built-in default downstream.
+-        if not (args.action == "chat" and getattr(args, "device", None)):
++        # A non-flagship agent keeps its own model default, as in the Agent UI.
++        if not (
++            args.action == "chat"
++            and (
++                getattr(args, "device", None)
++                or getattr(args, "agent", None) not in (None, "gaia")
++            )
++        ):
+             resolved = _cfg.resolve_model(args.model, None)
+             if resolved:
+                 args.model = resolved
+                 log.debug("Using default_model from config: %s", resolved)
+                 _warn_if_default_model_unavailable(resolved)
+ 
++    if args.action == "chat":
++        _reject_flagship_only_flags(args)
++
+     # Handle chat --ui: launch Agent UI server (backward compat)
+     if args.action == "chat" and getattr(args, "ui", False):
+         if getattr(args, "no_learned_skills", False):

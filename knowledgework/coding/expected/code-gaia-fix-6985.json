@@ -1,0 +1,7 @@
+{
+ "win32": [
+  "tests/unit/test_rag_exact_match_citations.py::test_exact_match_in_a_cross_page_chunk_uses_the_matching_page",
+  "tests/unit/test_rag_exact_match_citations.py::test_exact_matches_include_source_and_page",
+  "tests/unit/test_rag_exact_match_citations.py::test_exact_matches_without_page_do_not_invent_one"
+ ]
+}

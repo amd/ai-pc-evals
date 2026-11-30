@@ -1,0 +1,30 @@
+{
+ "any": [
+  "clock::TestClocksSatisfyTheInterface",
+  "clock::TestManualMovesOnlyWhenAdvanced",
+  "config::TestAcceptanceDefaultIsSharedMode",
+  "config::TestAcceptanceInvalidSettings",
+  "config::TestAcceptanceValidSettings",
+  "config::TestDefaultIsValid",
+  "config::TestValidateRejectsBadRateAndBurst",
+  "guard::TestAcceptanceAutomaticSweep",
+  "guard::TestAcceptanceNewRejectsInvalidSettings",
+  "guard::TestAcceptanceNoAutomaticSweepWithoutSweepEvery",
+  "guard::TestAcceptancePerKeyLimitsEachKeyAlone",
+  "guard::TestAcceptancePerKeyPassesTheHandlerErrorOn",
+  "guard::TestAcceptanceSharedModeIsUnchangedAndCounted",
+  "guard::TestAcceptanceSweepByHand",
+  "guard::TestHandlerErrorIsPassedOn",
+  "guard::TestNewRejectsInvalidConfig",
+  "guard::TestSharedLimit",
+  "limiter::TestAcceptanceAllowNeverRemovesKeys",
+  "limiter::TestAcceptanceBucketIsUnchanged",
+  "limiter::TestAcceptanceKeyedMatchesAModel",
+  "limiter::TestAcceptanceKeysAreIndependent",
+  "limiter::TestAcceptanceRemovedKeyStartsOver",
+  "limiter::TestAcceptanceSweepGoesByLastUse",
+  "limiter::TestAcceptanceWithoutIdleNothingIsSwept",
+  "limiter::TestBucketNeverHoldsMoreThanBurst",
+  "limiter::TestBucketStartsFullAndRefills"
+ ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "linkkit",
+  "version": "0.3.1",
+  "private": true,
+  "type": "module",
+  "description": "Query-string helpers for the dashboard's shareable links",
+  "scripts": {
+    "test": "node --experimental-strip-types --no-warnings --test \"tests/*.test.ts\""
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
