@@ -393,6 +393,7 @@ def test_a_small_window_is_warned_about_and_named_on_a_failed_task(tmp_path, mon
     agent = CommandAgent("cli", {"cmd": [sys.executable, "-c", "import sys; print('no reply'); sys.exit(1)", "{base_url}"]})
     monkeypatch.setattr(run_eval, "EVAL_HOME", tmp_path / "home")
     monkeypatch.setattr(run_eval, "get_agent", lambda name, model: agent)
+    monkeypatch.setattr(run_eval.model_server, "down", lambda url, timeout=10.0: None)  # it answers; the window is small
     run_dir = run_eval.run("cli", "m", "verify", ["verify-02"], tmp_path / "out", tmp_path / "fx", "m", do_grade=False)
     out = capsys.readouterr().out
     assert "warning:    the model server's window is 8,192 tokens (slot n_ctx), under 65,536" in out
