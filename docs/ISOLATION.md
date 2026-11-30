@@ -72,7 +72,7 @@ It runs these steps, each safe to run again (`--user` and `--eval-home` change t
 
 CI runs the same script before the real Layer 4 tests, so this is the setup that is tested.
 
-Then sign the agent in as kwagent, with its own credentials, never yours. For Claude Code, `sudo -u kwagent -i` and run `/opt/kw-agent-tools/claude auth login`, or put its API key or gateway variables (`export ANTHROPIC_...`) in kwagent's `~/.profile` (then `chmod 600` it). Check it: `sudo -u kwagent -i /opt/kw-agent-tools/claude -p "reply OK"`.
+Then sign the agent in as kwagent, with its own credentials, never yours. For Claude Code, `sudo -u kwagent -i` and run `/opt/kw-agent-tools/claude auth login`, or put its API key or gateway variables (`export ANTHROPIC_...`) in kwagent's `~/.profile` (then `chmod 600` it). Check it: `sudo -u kwagent -i /opt/kw-agent-tools/claude -p "reply OK"`. An `agents.json` agent (OpenCode, Pi, Hermes) can instead be installed as kwagent, with its own installer: the runner looks its name up on kwagent's own `PATH` (its login shell), not yours, and kwagent's copy is the one that runs.
 
 Each run, from your own shell:
 

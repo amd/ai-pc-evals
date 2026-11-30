@@ -15,6 +15,7 @@ records the version and task fingerprint that produced it (`python tools/evalver
 ### Fixes
 
 - **`python tools/check_server.py` runs as its usage says** ([#134](https://github.com/amd/ai-pc-evals/issues/134)). It stopped with `No module named 'kwengine'` before any check; `run_eval.py --check-server` was not affected.
+- **An `agents.json` agent installed for the separate agent user only now starts** ([#161](https://github.com/amd/ai-pc-evals/issues/161)). Under Layer 4 the runner looks its name up on that user's own `PATH`, not yours, and starts that user's copy ([ADDING_AN_AGENT.md](docs/ADDING_AN_AGENT.md#running-as-a-separate-user)).
 
 ## v0.7.3
 
