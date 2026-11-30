@@ -438,12 +438,14 @@ def tokenize(body):
     return 200, {"tokens": [0] * (len(body["content"]) // 4)}
 
 
-def recall(read=None):
-    """A chat reply that names the code word from the prompt, and says it read *read* tokens (default: all of it)."""
+def recall(cap=None):
+    """A chat reply that names the code word from the prompt and counts its tokens at four characters each, up to
+    *cap* (an app that keeps only the last *cap* tokens of a longer prompt)."""
     def answer(body):
         prompt = body["messages"][0]["content"]
         code = prompt.split("The code word is ")[1].split(".")[0]
-        return 200, {**text_reply(code), "usage": {"prompt_tokens": read or len(prompt) // 4}}
+        read = len(prompt) // 4
+        return 200, {**text_reply(code if not cap or read <= cap else "?"), "usage": {"prompt_tokens": min(read, cap or read)}}
     return answer
 
 
@@ -468,7 +470,7 @@ def test_fill_names_a_prompt_the_server_cut_short(fake):
     # what Ollama does with its default num_ctx: it keeps the end of the prompt and says so in usage
     srv = fake(llama_routes(owner="library"))
     srv.routes.pop("/slots"), srv.routes.pop("/props")
-    srv.routes["POST"] = lambda body: (200, CALL) if "tools" in body else recall(read=4096)(body)
+    srv.routes["POST"] = lambda body: (200, CALL) if "tools" in body else recall(cap=4096)(body)
     c = by_key(cs.run_checks(srv.root + "/v1", "qwen", fill=0.9))["fill"]
     assert c.status == "FAIL" and "read only 4,096" in c.text and "num_ctx" in c.text
     assert "window is unknown: sized for 65,536" in c.text
@@ -490,7 +492,8 @@ def test_fill_reports_a_window_smaller_than_reported(fake):
     assert c.status == "FAIL" and "smaller than the 65,536 tokens it reports" in c.text
 
 
-def test_fill_reports_a_server_that_crashed(fake):
+def test_fill_reports_a_server_that_crashed(fake, monkeypatch):
+    monkeypatch.setattr(cs, "CRASH_WAIT_S", 0)
     srv = fake(llama_routes())
 
     def crash(body):
@@ -503,7 +506,7 @@ def test_fill_reports_a_server_that_crashed(fake):
     assert c.status == "FAIL" and "stopped answering" in c.text and "crashed" in c.text
 
 
-def test_fill_without_a_tokenizer_sizes_by_characters(fake):
+def test_fill_without_a_tokenizer_sizes_by_the_servers_token_count(fake):
     srv = fake(llama_routes())  # no POST /tokenize: the chat reply route answers it, which isn't a token list
     srv.routes["POST"] = lambda body: (200, CALL) if "tools" in body else (
         recall()(body) if "messages" in body else (404, "not found"))
@@ -526,3 +529,38 @@ def test_fill_takes_a_share_between_0_and_1(capsys):
     with pytest.raises(SystemExit):
         cs.main(["--fill", "1.5"])
     assert "between 0 and 1" in capsys.readouterr().err
+
+
+def test_fill_without_any_token_count_sizes_by_characters_and_says_so(fake):
+    srv = fake(llama_routes(owner="library"))
+    srv.routes.pop("/slots"), srv.routes.pop("/props")
+
+    def no_usage(body):
+        if "tools" in body:
+            return 200, CALL
+        prompt = body["messages"][0]["content"]
+        return 200, text_reply(prompt.split("The code word is ")[1].split(".")[0])
+    srv.routes["POST"] = no_usage
+    c = by_key(cs.run_checks(srv.root + "/v1", "qwen", fill=0.9))["fill"]
+    assert c.status == "ok" and "recalled" in c.text
+    prompt = srv.posts[-1]["messages"][0]["content"]
+    assert 0.8 * 0.9 * 65536 <= len(prompt) / 4 <= 0.9 * 65536
+
+
+def test_fill_sizes_by_the_servers_count_when_it_cuts_long_prompts(fake):
+    # the short calibration prompts fit an app's small window, so the count is right and the full prompt is cut
+    srv = fake(llama_routes(owner="library"))
+    srv.routes.pop("/slots"), srv.routes.pop("/props")
+    srv.routes["POST"] = lambda body: (200, CALL) if "tools" in body else recall(cap=4096)(body)
+    cs.run_checks(srv.root + "/v1", "qwen", fill=0.9)
+    prompt = srv.posts[-1]["messages"][0]["content"]
+    assert 0.85 * 0.9 * 65536 <= len(prompt) / 4 <= 0.9 * 65536
+
+
+def test_fill_refused_by_a_server_that_reports_no_window_names_the_apps_setting(fake):
+    srv = fake(llama_routes(owner="library"))
+    srv.routes.pop("/slots"), srv.routes.pop("/props")
+    srv.routes["POST"] = lambda body: (200, CALL) if "tools" in body else (
+        400, {"error": "the context length of 4096 tokens is exceeded"})
+    c = by_key(cs.run_checks(srv.root + "/v1", "qwen", fill=0.9))["fill"]
+    assert c.status == "FAIL" and "smaller than the 65,536 tokens an agent needs" in c.text and "it reports" not in c.text

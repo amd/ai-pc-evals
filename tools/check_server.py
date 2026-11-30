@@ -87,6 +87,8 @@ FILL_REPLY_TOKENS = 2048
 CHARS_PER_TOKEN = 4.0
 #: The server read under this share of the tokens sent: it cut the prompt.
 CUT_BELOW = 0.8
+#: After a dropped request, how long to wait before asking whether the server is still up.
+CRASH_WAIT_S = 5
 OOM = re.compile(r"out of (device )?memory|failed to allocate|\boom\b|insufficient memory|ErrorOutOfDeviceMemory|"
                  r"(cuda|hip)Malloc", re.I)
 TOO_LONG = re.compile(r"exceed|too long|context (length|size|window)|n_ctx", re.I)
@@ -283,10 +285,23 @@ def count_tokens(base_root: str, text: str) -> Optional[int]:
         return None
 
 
-def fill_prompt(tokens: int, base_root: Optional[str]) -> Tuple[str, str]:
-    """A prompt of about *tokens* tokens, and the code word in it: the code word, numbered log lines (all the same
-    width, so each takes about as many tokens), then the question about the code word. With llama-server's
-    tokenizer it is sized exactly; otherwise at CHARS_PER_TOKEN."""
+def prompt_tokens(base: str, model: str, key: Optional[str], text: str) -> Optional[int]:
+    """How many prompt tokens the server counts for *text* as one chat message (its reply's usage), asking for a
+    one-token answer; None when it doesn't say. Works on any OpenAI-compatible server."""
+    body = {"model": model, "messages": [{"role": "user", "content": text}], "max_tokens": 1}
+    status, out = request(base + "/chat/completions", body, key, timeout=CHAT_TIMEOUT_S)
+    try:
+        return int(json.loads(out)["usage"]["prompt_tokens"]) if status == 200 else None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def fill_prompt(tokens: int, tokenize: Callable[[str], Optional[int]],
+                count: Callable[[str], Optional[int]]) -> Tuple[str, str, str]:
+    """A prompt of about *tokens* tokens, the code word in it, and how it was sized. The prompt is the code word,
+    numbered log lines (all the same width, so each takes about as many tokens), then the question about the code
+    word. Sized by *tokenize* (llama-server's tokenizer: exact, the whole prompt checked), else by *count* (the
+    server's own count of two short prompts: tokens per line), else at CHARS_PER_TOKEN."""
     code = "fill-" + secrets.token_hex(4)
     head = f"The code word is {code}. Remember it.\n\n"
     tail = ("\n\nThat is the end of the log. What was the code word given at the very start? "
@@ -296,15 +311,23 @@ def fill_prompt(tokens: int, base_root: Optional[str]) -> Tuple[str, str]:
         return head + "".join(f"Line {i:06d}: station {i % 97:02d} logged {i * 37 % 1000:03d} units at "
                               f"{i % 24:02d}:{i * 7 % 60:02d}.\n" for i in range(n)) + tail
 
-    def size(text: str) -> float:
-        return (count_tokens(base_root, text) if base_root else None) or len(text) / CHARS_PER_TOKEN
-    per_line = (size(build(201)) - size(build(1))) / 200
-    n = max(int((tokens - size(build(0))) / per_line), 1)
+    # Short calibration prompts (about 700 tokens), so an app that cuts long prompts still counts them in full.
+    short, longer = build(1), build(41)
+    for how, measure in (("its tokenizer", tokenize), ("its token count", count)):
+        a, b = measure(short), measure(longer)
+        if a and b and b > a:
+            per_line, base_tokens = (b - a) / 40, a - (b - a) / 40
+            break
+    else:
+        how, per_line, base_tokens = "characters", len(build(2)) - len(build(1)), len(build(0))
+        per_line, base_tokens = per_line / CHARS_PER_TOKEN, base_tokens / CHARS_PER_TOKEN
+    n = max(int((tokens - base_tokens) / per_line), 1)
     prompt = build(n)
-    over = size(prompt) - tokens
-    if over > 0:  # the line estimate ran over: take off as many lines as it overshot
-        prompt = build(max(n - int(over / per_line) - 1, 1))
-    return prompt, code
+    if how == "its tokenizer":
+        over = (tokenize(prompt) or 0) - tokens
+        if over > 0:  # the line estimate ran over: take off as many lines as it overshot
+            prompt = build(max(n - int(over / per_line) - 1, 1))
+    return prompt, code, how
 
 
 def check_fill(kind: Optional[str], base: str, model: str, key: Optional[str], window: Optional[int],
@@ -316,15 +339,18 @@ def check_fill(kind: Optional[str], base: str, model: str, key: Optional[str], w
     tokenizer = root(loaded["backend_url"]) if loaded and loaded.get("backend_url") else (
         root(base) if kind in (None, "llama-server") else None)
     sent = min(int(window * share), window - FILL_REPLY_TOKENS)
-    prompt, code = fill_prompt(sent, tokenizer)
+    prompt, code, how = fill_prompt(sent, lambda t: count_tokens(tokenizer, t) if tokenizer else None,
+                                    lambda t: prompt_tokens(base, model, key, t))
     body = {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": FILL_REPLY_TOKENS,
             "temperature": 0}
     start = time.monotonic()
     status, text = request(base + "/chat/completions", body, key, timeout=FILL_TIMEOUT_S)
     secs = time.monotonic() - start
     fix = _fix(WINDOW_FIX, kind)
-    what = f"a {sent:,}-token prompt{assumed}"
+    what = f"a {sent:,}-token prompt{assumed}" + (" (sized by characters: the server gives no token count)"
+                                                 if how == "characters" else "")
     if status is None:
+        time.sleep(CRASH_WAIT_S)  # a server that is going down can still answer for a moment
         alive, _ = request(base + "/models", key=key)
         if alive is None:
             return Check("fill", "FAIL", f"the server stopped answering during {what}: it most likely ran out of "
@@ -337,8 +363,10 @@ def check_fill(kind: Optional[str], base: str, model: str, key: Optional[str], w
         if OOM.search(text):
             return Check("fill", "FAIL", f"out of memory on {what} (HTTP {status}: {said}): {fix}")
         if TOO_LONG.search(text):
-            return Check("fill", "FAIL", f"the server refused {what} (HTTP {status}: {said}): its real window is "
-                                         f"smaller than the {window:,} tokens it reports")
+            why = (f"its window is smaller than the {MIN_CONTEXT:,} tokens an agent needs (Ollama: num_ctx; LM Studio: "
+                   "the context length it loaded the model with)" if assumed else
+                   f"its real window is smaller than the {window:,} tokens it reports")
+            return Check("fill", "FAIL", f"the server refused {what} (HTTP {status}: {said}): {why}")
         return Check("fill", "FAIL", f"the server refused {what} (HTTP {status}: {said})")
     try:
         reply = json.loads(text)
