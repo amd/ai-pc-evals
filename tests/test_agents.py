@@ -178,6 +178,31 @@ def test_hermes_is_pointed_at_the_local_server_not_its_ignored_config(tmp_path, 
     assert "sk-local" not in json.dumps(hermes.spec)  # the key comes from the environment, never agents.json
 
 
+def test_an_entrys_own_home_reaches_a_separate_agent_user_but_the_runners_profile_does_not(tmp_path, monkeypatch):
+    # #162: the agent user starts from its own profile, so the runner's HOME/USERPROFILE are dropped; an entry that
+    # asks for a per-task home in its own "env" must still get it, for the agent and for its cleanup.
+    import isolation
+
+    calls = []
+    monkeypatch.setattr(isolation, "run_as",
+                        lambda user, cmd, **kw: Path(cmd[0]).stem == "x" and calls.append(kw) or ("ok", "", 0, False))
+    monkeypatch.setattr(isolation, "allow", lambda path, user: None)
+    monkeypatch.setenv("KW_AGENT_USER", "kwagent")
+    monkeypatch.setenv("KW_EVAL_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "me" / "AppData"))
+    agent = CommandAgent("x", {"cmd": ["x", "{prompt_file}"], "cleanup": ["x", "stop"],
+                               "env": {"HOME": "{task_tmp}", "USERPROFILE": "{task_tmp}", "X_MODE": "1"}})
+    (tmp_path / "task").mkdir()
+    agent.run(task(tmp_path / "task"), tmp_path / "log")
+    assert len(calls) == 2  # the agent, then its cleanup
+    for kw in calls:
+        reaches = {**isolation.env_overlay(kw["env"]), **kw["always"]}
+        home = reaches["HOME"]
+        assert reaches["USERPROFILE"] == home and reaches["X_MODE"] == "1"
+        assert Path(home).parent == tmp_path / "home" / ".runas" / "agent-tmp"  # {task_tmp}, not anyone's profile
+        assert "APPDATA" not in reaches  # the runner's own profile folder stays with the runner
+
+
 def test_gaia_runs_its_headless_mode_against_the_local_lemonade(tmp_path, monkeypatch):
     calls = []
 
