@@ -15,6 +15,7 @@ records the version and task fingerprint that produced it (`python tools/evalver
 ### Fixes
 
 - **`python tools/check_server.py` runs as its usage says** ([#134](https://github.com/amd/ai-pc-evals/issues/134)). It stopped with `No module named 'kwengine'` before any check; `run_eval.py --check-server` was not affected.
+- **Grading a Layer 4 run on Windows works with Python 3.12.4 and later** ([#160](https://github.com/amd/ai-pc-evals/issues/160)). Each checker's own folder is now opened to the agent user, as on Linux, so the checkers run as that user.
 
 ## v0.7.3
 

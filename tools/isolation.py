@@ -543,6 +543,29 @@ def probe_env(env: Optional[Mapping[str, str]] = None) -> dict:
             PROBE_ROOT_ENV: str(probe_root())}
 
 
+def open_probe_folder(folder: Path, user: str) -> Optional[str]:
+    """Let *user* into one probe's own folder under the probe root, and nothing else; returns why it couldn't.
+
+    kwengine makes that folder with mkdtemp, mode 700, which cancels the eval home's grant: on Linux its ACL mask
+    does; on Windows, since Python 3.12.4, mkdir turns that mode into an ACL of its own, for you only. That ACL
+    no longer inherits your own grant either, so you are granted again too: what the checker makes there
+    (__pycache__, .pytest_cache) stays yours to delete with the copy."""
+    if not WINDOWS:
+        cmd = ["setfacl", "-R", "-m", f"u:{user}:rwX,m::rwX", str(folder)]
+    else:
+        me = os.environ.get("USERNAME") or ""
+        me = f"{os.environ['USERDOMAIN']}\\{me}" if os.environ.get("USERDOMAIN") and me else me
+        cmd = ["icacls", str(folder), "/grant", f"{user}:(OI)(CI)M", *(["/grant", f"{me}:(OI)(CI)F"] if me else []),
+               "/T", "/Q"]
+    try:
+        done = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=STOP_SECONDS)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"could not let {user} into {folder}: {e}"
+    if done.returncode != 0:
+        return f"could not let {user} into {folder}: {((done.stderr or '') + (done.stdout or '')).strip()}"
+    return None
+
+
 def probe_main(argv: Sequence[str], stdin=None, stdout=None) -> int:
     """``isolation.py probe --cwd DIR --timeout S [--set NAME=VALUE ...] -- <python args>``: run one probe (its
     source on stdin) as the agent user with run_as and print one JSON object, kwengine.grade's launcher protocol:
@@ -574,16 +597,12 @@ def probe_main(argv: Sequence[str], stdin=None, stdout=None) -> int:
         if root not in args.cwd.resolve().parents:  # only a throwaway copy under the probe root, never a task folder
             return reply({"error": f"the probe folder {args.cwd} is not under {root}"}, 2)
         overlay = dict(item.split("=", 1) for item in args.set if "=" in item)
-        if not WINDOWS:
-            # kwengine makes the probe's folder with mkdtemp (mode 700), whose ACL mask cancels the eval home's
-            # grant: open this probe's own folder, and nothing else, to the agent user.
-            folder = args.cwd.resolve()
-            while folder.parent != root:
-                folder = folder.parent
-            granted = subprocess.run(["setfacl", "-R", "-m", f"u:{user}:rwX,m::rwX", str(folder)],
-                                     capture_output=True, text=True, errors="replace")
-            if granted.returncode != 0:
-                return reply({"error": f"could not let {user} into {folder}: {granted.stderr.strip()}"}, 2)
+        folder = args.cwd.resolve()
+        while folder.parent != root:
+            folder = folder.parent
+        refused = open_probe_folder(folder, user)
+        if refused:
+            return reply({"error": refused}, 2)
         # The Python by full path, with a fixed PATH: nothing the agent user set up (its profile, its PATH, a
         # python.bat in the task folder) decides what runs. probe_env checked that it can't change this Python.
         python = agent_python()
