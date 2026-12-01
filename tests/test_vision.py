@@ -599,6 +599,18 @@ def test_results_tables_add_table_3_for_runs_compared_with_each_other(tmp_path, 
 from test_judge_openai import endpoint, reply  # noqa: E402,F401 - a local OpenAI-compatible server
 
 
+
+def seeing(judgement):
+    """A vision model's replies: the probe square's colour when asked, else *judgement*."""
+    def answer(body):
+        parts = body["messages"][-1]["content"]
+        if "What colour" not in parts[-1]["text"]:
+            return reply(judgement)
+        png_bytes = base64.b64decode(parts[0]["image_url"]["url"].split(",", 1)[1])
+        rgb = Image.open(io.BytesIO(png_bytes)).convert("RGB").getpixel((0, 0))
+        return reply(next(c for c, v in vj.PROBE_COLOURS.items() if v == rgb).title() + ".")
+    return answer
+
 def test_the_openai_vision_judge_sends_the_pages_as_images_and_reads_its_json(tmp_path, endpoint):  # noqa: F811
     def answer(body):
         pair = body["messages"][0]["content"].startswith(vj.PAIRWISE)
@@ -646,7 +658,7 @@ def test_vision_json_names_the_openai_model_that_scored_it(tmp_path, endpoint, m
 
     for k, v in endpoint["env"].items():
         monkeypatch.setenv(k, v)
-    endpoint["replies"] = [(200, reply(json.dumps(absolute_reply(5))), None)]
+    endpoint["replies"] = [(200, seeing(json.dumps(absolute_reply(5))), None)]
     page = png(tmp_path / "slide.png")
     monkeypatch.setattr(run_eval, "visual_files", lambda *a, **k: [page])
     (tmp_path / "kw-run.json").write_text(json.dumps({"suite": "portable", "tasks": {"pc-10-personal-ai-slide": {}}}))
@@ -654,3 +666,34 @@ def test_vision_json_names_the_openai_model_that_scored_it(tmp_path, endpoint, m
     run_eval.vision(tmp_path, "portable", "qwen-vl")
     saved = json.loads((tmp_path / ".records" / "pc-10-personal-ai-slide" / "vision.json").read_text(encoding="utf-8"))
     assert saved["model"] == "qwen-vl" and saved["scores"]["formatting"] == 5
+
+
+def test_an_openai_vision_judge_is_checked_for_images_before_it_scores(endpoint, monkeypatch):  # noqa: F811
+    import anthropic
+
+    client = vj.make_client("qwen-vl", endpoint["env"])
+    endpoint["replies"] = [(200, seeing("{}"), None)]
+    vj.check_vision_model(client)  # names the colour it was shown
+    seed = next(n for n in range(50) if random.Random(n).choice(sorted(vj.PROBE_COLOURS)) != "red")
+    endpoint["replies"] = [(200, reply("Red."), None)]  # a fixed guess fails when the square is another colour
+    with pytest.raises(vj.JudgeError, match="doesn't read images: shown a (green|blue) square, it answered 'Red.'"):
+        vj.check_vision_model(client, random.Random(seed))
+    endpoint["replies"] = [(400, {"error": {"message": "this model does not support image input"}}, None)]
+    with pytest.raises(vj.JudgeError, match="can't be used.*400.*image input"):
+        vj.check_vision_model(client)
+    monkeypatch.setattr(anthropic, "Anthropic", lambda *a, **k: "claude-client")
+    asked = len(endpoint["requests"])
+    vj.check_vision_model(vj.make_client("qwen-vl", {}))  # Claude: no call
+    assert len(endpoint["requests"]) == asked
+
+
+def test_run_eval_refuses_a_vision_judge_that_cant_read_images_before_any_agent_runs(tmp_path, endpoint, monkeypatch,  # noqa: F811
+                                                                                    capsys):
+    import run_eval
+
+    for k, v in endpoint["env"].items():
+        monkeypatch.setenv(k, v)
+    endpoint["replies"] = [(200, reply("I can't see images."), None)]
+    assert run_eval.main(["--grade-only", str(tmp_path), "--judge-backend", "openai", "--judge-model", "text-only",
+                          "--vision"]) == 1
+    assert "doesn't read images" in capsys.readouterr().err and len(endpoint["requests"]) == 1
