@@ -556,9 +556,11 @@ def test_compare_visuals_on_the_command_line(tmp_path, monkeypatch, capsys):
     import run_eval
 
     seen = []
-    monkeypatch.setattr(run_eval, "compare_visuals", lambda a, b, patterns=None: seen.append((a, b, patterns)) or "t")
-    assert run_eval.main(["--compare-visuals", str(tmp_path / "a"), str(tmp_path / "b"), "--tasks", "kw-0*"]) == 0
-    assert seen == [(tmp_path / "a", tmp_path / "b", "kw-0*")]
+    monkeypatch.setattr(run_eval, "compare_visuals", lambda a, b, patterns=None, judge_model=None:
+                        seen.append((a, b, patterns, judge_model)) or "t")
+    assert run_eval.main(["--compare-visuals", str(tmp_path / "a"), str(tmp_path / "b"), "--tasks", "kw-0*",
+                          "--judge-model", "qwen-vl"]) == 0
+    assert seen == [(tmp_path / "a", tmp_path / "b", "kw-0*", "qwen-vl")]
     monkeypatch.setattr(run_eval, "compare_visuals", lambda *a, **k: (_ for _ in ()).throw(run_eval.EvalError("no")))
     assert run_eval.main(["--compare-visuals", "a", "b"]) == 1 and "ERROR: no" in capsys.readouterr().err
 
@@ -590,3 +592,65 @@ def test_results_tables_add_table_3_for_runs_compared_with_each_other(tmp_path, 
     run_eval.compare_visuals(a, b, client=FakeClient())
     assert rt.main(["--from-graded", f"{graded[0]}=Cloud"]) == 0
     assert "Table 3" not in capsys.readouterr().out
+
+
+# ---- the openai backend ---------------------------------------------------
+
+from test_judge_openai import endpoint, reply  # noqa: E402,F401 - a local OpenAI-compatible server
+
+
+def test_the_openai_vision_judge_sends_the_pages_as_images_and_reads_its_json(tmp_path, endpoint):  # noqa: F811
+    def answer(body):
+        pair = body["messages"][0]["content"].startswith(vj.PAIRWISE)
+        return reply(json.dumps(pair_reply("tie") if pair else absolute_reply(4)))
+    endpoint["replies"] = [(200, answer, None)]
+    client = vj.make_client("qwen-vl", endpoint["env"])
+    r = vj.judge(client, "make a slide", ["one slide"], "", [png(tmp_path / "a.png")], [png(tmp_path / "b.png")])
+    assert r["model"] == "qwen-vl" and r["absolute"]["A"]["scores"]["formatting"] == 4
+    assert r["pairwise"]["overall"] == "tie" and len(endpoint["requests"]) == 4
+    body = next(q["body"] for q in endpoint["requests"] if q["body"]["messages"][0]["content"].startswith(vj.RUBRIC))
+    assert body["model"] == "qwen-vl" and body["response_format"]["json_schema"]["schema"] == vj.ABSOLUTE_SCHEMA
+    system, user = body["messages"]
+    assert system["role"] == "system" and system["content"].startswith(vj.RUBRIC)
+    assert user["content"][0]["image_url"]["url"].startswith("data:image/png;base64,")
+    assert "make a slide" in user["content"][-1]["text"]
+
+
+def test_the_openai_vision_judge_reads_a_fenced_reply_and_refuses_one_that_is_not_json(tmp_path, endpoint):  # noqa: F811
+    client = vj.make_client("qwen-vl", endpoint["env"])
+    page = [png(tmp_path / "a.png")]
+    endpoint["replies"] = [(200, reply("<think>hm</think>```json\n" + json.dumps(absolute_reply(3)) + "\n```"), None)]
+    assert vj.absolute(client, "make a slide", page)["scores"]["usefulness"] == 3
+    endpoint["replies"] = [(200, reply("Looks fine to me."), None)]
+    with pytest.raises(vj.JudgeError, match="not JSON"):
+        vj.absolute(client, "make a slide", page)
+    endpoint["replies"] = [(200, reply("{", finish="length"), None)]
+    with pytest.raises(vj.JudgeError, match="cut off"):
+        vj.absolute(client, "make a slide", page)
+
+
+def test_the_vision_judge_is_claude_unless_the_judge_backend_is_openai(endpoint, monkeypatch):  # noqa: F811
+    import anthropic
+
+    monkeypatch.setattr(anthropic, "Anthropic", lambda *a, **k: "claude-client")
+    assert vj.make_client("qwen-vl", {}) == "claude-client" and vj.model_name("claude-client") == vj.MODEL
+    assert vj.make_client("qwen-vl", {**endpoint["env"], vj.ft.JUDGE_BACKEND_ENV: "api"}) == "claude-client"
+    with pytest.raises(ValueError, match="Claude model"):  # refused as the text judge refuses it
+        vj.make_client(vj.MODEL, endpoint["env"])
+    with pytest.raises(ValueError, match="KW_JUDGE_API_KEY"):  # OpenAI's own API needs its key
+        vj.make_client("gpt-5.2", {vj.ft.JUDGE_BACKEND_ENV: "openai"})
+
+
+def test_vision_json_names_the_openai_model_that_scored_it(tmp_path, endpoint, monkeypatch):  # noqa: F811
+    import run_eval
+
+    for k, v in endpoint["env"].items():
+        monkeypatch.setenv(k, v)
+    endpoint["replies"] = [(200, reply(json.dumps(absolute_reply(5))), None)]
+    page = png(tmp_path / "slide.png")
+    monkeypatch.setattr(run_eval, "visual_files", lambda *a, **k: [page])
+    (tmp_path / "kw-run.json").write_text(json.dumps({"suite": "portable", "tasks": {"pc-10-personal-ai-slide": {}}}))
+    (tmp_path / ".records" / "pc-10-personal-ai-slide").mkdir(parents=True)
+    run_eval.vision(tmp_path, "portable", "qwen-vl")
+    saved = json.loads((tmp_path / ".records" / "pc-10-personal-ai-slide" / "vision.json").read_text(encoding="utf-8"))
+    assert saved["model"] == "qwen-vl" and saved["scores"]["formatting"] == 5
