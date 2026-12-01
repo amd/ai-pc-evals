@@ -233,6 +233,65 @@ REAL_AGENT_USER = os.environ.get("KW_TEST_AGENT_USER", "")
 
 @pytest.mark.skipif(WINDOWS or not REAL_AGENT_USER,
                     reason="set KW_TEST_AGENT_USER to a Linux agent user with its sudo rule (Layer 4) to run for real")
+def test_a_program_installed_for_the_agent_user_only_is_found_on_its_own_path_for_real():
+    # #161: an agent installed as the agent user (its own venv, ~/.local/bin, npm's prefix) is on its PATH, not
+    # the runner's. The program goes in the first folder of its own on its login PATH; where it has none, in a new
+    # folder in its home, which only a full path names.
+    name = "kw-only-for-agent-user-" + os.urandom(4).hex()
+    setup = ('pick=""; for d in $(printf %s "$PATH" | tr ":" " "); do case "$d" in "$HOME"/*) '
+             '[ -z "$pick" ] && [ -d "$d" ] && [ -w "$d" ] && pick="$d";; esac; done; '
+             'dir="${pick:-$HOME/$1.d}"; mkdir -p "$dir" && printf "#!/bin/sh\n" > "$dir/$1" && chmod +x "$dir/$1" '
+             '&& printf "%s\n%s\n" "$dir" "$PATH"')
+    out, err, rc, _ = isolation.run_as(REAL_AGENT_USER, ["sh", "-c", setup, "kw", name], timeout=60, cwd=Path("/"),
+                                       env={})
+    assert rc == 0, err
+    folder, login_path = (out.splitlines() + ["", ""])[:2]
+    on_path = folder in login_path.split(":")
+    program = f"{folder}/{name}"
+    try:
+        assert shutil.which(name) is None  # not on the runner's PATH
+        path, why = isolation.find_program(REAL_AGENT_USER, name)
+        assert path == (program if on_path else None), (why, login_path)
+        assert isolation.find_program(REAL_AGENT_USER, program) == (program, "")  # a full path, checked as that user
+        assert isolation.find_program(REAL_AGENT_USER, "bash")[0] in ("/usr/bin/bash", "/bin/bash")
+        missing, why = isolation.find_program(REAL_AGENT_USER, name + "-missing")
+        assert missing is None and "not found on" in why
+    finally:
+        undo = 'rm -f "$1/$2"' + ('' if on_path else '; rmdir "$1"')
+        isolation.run_as(REAL_AGENT_USER, ["sh", "-c", undo, "kw", folder, name], timeout=60, cwd=Path("/"), env={})
+
+
+def test_the_agent_user_looks_its_program_up_on_its_own_path(monkeypatch):
+    calls = []
+    npm = r"C:\Users\kwagent\AppData\Roaming\npm"
+    # where.exe lists npm's extensionless sh script first: only a name Windows can start counts.
+    windows_out = f"{npm}\\pi\r\n{npm}\\pi.cmd\r\n"
+
+    def fake_run_as(user, cmd, **kw):
+        calls.append((user, cmd, kw))
+        if cmd[-1] in ("pi", r"C:\tools:pi.exe"):
+            return (windows_out if isolation.WINDOWS else "/home/kwagent/.local/bin/pi\n"), "", 0, False
+        return "", "", 1, False
+
+    monkeypatch.setattr(isolation, "run_as", fake_run_as)
+    monkeypatch.setattr(isolation, "WINDOWS", False)
+    assert isolation.find_program("kwagent", "pi") == ("/home/kwagent/.local/bin/pi", "")
+    assert isolation.find_program("kwagent", "nope") == (None, "not found on kwagent's PATH")
+    user, cmd, kw = calls[0]
+    assert user == "kwagent" and cmd[:2] == ["bash", "-c"] and "command -v" in cmd[2] and cmd[-1] == "pi"
+    assert kw["env"] == {} and kw["cwd"] == Path("/")  # its own environment, nothing of the runner's
+    monkeypatch.setattr(isolation, "WINDOWS", True)
+    assert isolation.find_program("kwagent", "pi") == (f"{npm}\\pi.cmd", "")
+    assert calls[-1][1][0].lower().endswith("\\system32\\where.exe") and calls[-1][1][1:] == ["pi"]
+    if WINDOWS:  # os.path is ntpath only on Windows
+        assert isolation.find_program("kwagent", r"C:\tools\pi.exe")[0] == f"{npm}\\pi.cmd"
+        assert calls[-1][1][1:] == [r"C:\tools:pi.exe"]  # where.exe's folder:name form for a full path
+    monkeypatch.setattr(isolation, "run_as", lambda *a, **k: (_ for _ in ()).throw(OSError("runas failed")))
+    assert isolation.find_program("kwagent", "pi") == (None, "runas failed")  # a reason, never an exception
+
+
+@pytest.mark.skipif(WINDOWS or not REAL_AGENT_USER,
+                    reason="set KW_TEST_AGENT_USER to a Linux agent user with its sudo rule (Layer 4) to run for real")
 def test_posix_run_as_for_real_runs_as_the_agent_user_and_cannot_read_the_maintainers_home(tmp_path):
     out, err, rc, timed_out = isolation.run_as(REAL_AGENT_USER, ["sh", "-c", 'whoami; cat; echo "$KW_X"'],
                                                timeout=60, cwd=Path("/tmp"), env={**os.environ, "KW_X": "a\nb"},
