@@ -235,27 +235,29 @@ REAL_AGENT_USER = os.environ.get("KW_TEST_AGENT_USER", "")
                     reason="set KW_TEST_AGENT_USER to a Linux agent user with its sudo rule (Layer 4) to run for real")
 def test_a_program_installed_for_the_agent_user_only_is_found_on_its_own_path_for_real():
     # #161: an agent installed as the agent user (its own venv, ~/.local/bin, npm's prefix) is on its PATH, not
-    # the runner's. Put a program in the first folder of its own on its login PATH (the setup script's ~/venv/bin),
-    # else in ~/.local/bin, which Ubuntu's ~/.profile puts on the PATH once it exists.
+    # the runner's. The program goes in the first folder of its own on its login PATH; where it has none, in a new
+    # folder in its home, which only a full path names.
     name = "kw-only-for-agent-user-" + os.urandom(4).hex()
-    setup = ('pick=""; made=0; for d in $(printf %s "$PATH" | tr ":" " "); do case "$d" in "$HOME"/*) '
+    setup = ('pick=""; for d in $(printf %s "$PATH" | tr ":" " "); do case "$d" in "$HOME"/*) '
              '[ -z "$pick" ] && [ -d "$d" ] && [ -w "$d" ] && pick="$d";; esac; done; '
-             'if [ -z "$pick" ]; then pick="$HOME/.local/bin"; [ -d "$pick" ] || { mkdir -p "$pick" && made=1; }; fi; '
-             'printf "#!/bin/sh\n" > "$pick/$1" && chmod +x "$pick/$1" && echo "$made $pick"')
+             'dir="${pick:-$HOME/$1.d}"; mkdir -p "$dir" && printf "#!/bin/sh\n" > "$dir/$1" && chmod +x "$dir/$1" '
+             '&& printf "%s\n%s\n" "$dir" "$PATH"')
     out, err, rc, _ = isolation.run_as(REAL_AGENT_USER, ["sh", "-c", setup, "kw", name], timeout=60, cwd=Path("/"),
                                        env={})
     assert rc == 0, err
-    made, folder = out.strip().split(" ", 1)
+    folder, login_path = (out.splitlines() + ["", ""])[:2]
+    on_path = folder in login_path.split(":")
+    program = f"{folder}/{name}"
     try:
-        assert shutil.which(name) is None
+        assert shutil.which(name) is None  # not on the runner's PATH
         path, why = isolation.find_program(REAL_AGENT_USER, name)
-        assert path == f"{folder}/{name}" and why == "", why
+        assert path == (program if on_path else None), (why, login_path)
+        assert isolation.find_program(REAL_AGENT_USER, program) == (program, "")  # a full path, checked as that user
         assert isolation.find_program(REAL_AGENT_USER, "bash")[0] in ("/usr/bin/bash", "/bin/bash")
-        assert isolation.find_program(REAL_AGENT_USER, path)[0] == path  # a full path, checked as that user
         missing, why = isolation.find_program(REAL_AGENT_USER, name + "-missing")
         assert missing is None and "not found on" in why
     finally:
-        undo = 'rm -f "$1/$2"' + ('; rmdir "$1"' if made == "1" else "")
+        undo = 'rm -f "$1/$2"' + ('' if on_path else '; rmdir "$1"')
         isolation.run_as(REAL_AGENT_USER, ["sh", "-c", undo, "kw", folder, name], timeout=60, cwd=Path("/"), env={})
 
 
