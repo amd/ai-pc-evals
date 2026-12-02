@@ -210,6 +210,9 @@
   }
   @media print {
     *, *::before, *::after { transition: none !important; animation: none !important; }
+    .case-panel[hidden] { display: block; border-top: 1px solid var(--line); }
+    .case-tabs, .case-progress, .case-foot button { display: none; }
+    .case-points li::before { content: "✓"; background: var(--ink); color: var(--gold); font-weight: 700; font-size: 13px; text-align: center; line-height: 18px; }
     .js .reveal { opacity: 1; transform: none; }
     .case-calls li, .case-wrong li { opacity: 1; transform: none; }
   }
@@ -353,11 +356,11 @@
           <div>
             <h4>Quality, 1 to 5</h4>
             <ul class="case-bars">
-              <li><span>Followed the instructions</span><i data-score="5"></i><b>5</b></li>
-              <li><span>Work quality</span><i data-score="4"></i><b>4</b></li>
-              <li><span>Accuracy</span><i data-score="5"></i><b>5</b></li>
-              <li><span>Completeness</span><i data-score="5"></i><b>5</b></li>
-              <li><span>Nothing made up</span><i data-score="5"></i><b>5</b></li>
+              <li><span>Followed the instructions</span><i data-score="5" style="--w:100%"></i><b>5</b></li>
+              <li><span>Work quality</span><i data-score="4" style="--w:80%"></i><b>4</b></li>
+              <li><span>Accuracy</span><i data-score="5" style="--w:100%"></i><b>5</b></li>
+              <li><span>Completeness</span><i data-score="5" style="--w:100%"></i><b>5</b></li>
+              <li><span>Nothing made up</span><i data-score="5" style="--w:100%"></i><b>5</b></li>
             </ul>
             <p class="case-small">Mean <strong>4.8</strong>. 5 means a demanding manager would accept it as is.</p>
           </div>
@@ -546,8 +549,9 @@ python tools/run_eval.py --agent opencode --model lmstudio/qwen/qwen3.8-27b --su
   document.querySelectorAll(".switch button").forEach(b => b.addEventListener("click", () => choose(b.dataset.app)));
 
   function copy(btn, text) {
-    navigator.clipboard.writeText(text)
-      .then(() => { btn.textContent = "Copied"; setTimeout(() => btn.textContent = "Copy", 1500); });
+    const say = (word, ms) => { btn.textContent = word; setTimeout(() => btn.textContent = "Copy", ms); };
+    if (!navigator.clipboard) { say("Select it and copy", 2500); return; }   // e.g. a page served over plain http
+    navigator.clipboard.writeText(text).then(() => say("Copied", 1500), () => say("Select it and copy", 2500));
   }
   document.querySelectorAll(".ask .copy").forEach(btn =>
     btn.addEventListener("click", () => copy(btn, btn.parentElement.querySelector("span[id]").textContent)));
@@ -632,7 +636,7 @@ python tools/run_eval.py --agent opencode --model lmstudio/qwen/qwen3.8-27b --su
       if (playing) later(() => show(n + 1, true), length[n] + 1400);
     }
     tabs.forEach((t, i) => t.addEventListener("click", () => show(i, false)));
-    cs.querySelector(".case-play").addEventListener("click", () => show(0, true));
+    cs.querySelector(".case-play").addEventListener("click", () => show(0, !still));   // reduced motion: start, don't autoplay
     new IntersectionObserver((entries, o) => entries.forEach(e => {
       if (e.isIntersecting) { show(0, !still); o.disconnect(); }   // no autoplay for reduced motion
     }), { threshold: 0.35 }).observe(cs);

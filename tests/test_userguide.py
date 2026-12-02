@@ -6,6 +6,7 @@ this keeps them honest."""
 import html
 import json
 import re
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -26,7 +27,9 @@ def _name(page: Path) -> str:
 
 def _text(page: Path) -> str:
     """The page as a reader sees it: tags, entities and Markdown emphasis removed, spaces collapsed."""
-    text = re.sub(r"<(script|style)\b.*?</\1>", " ", page.read_text(encoding="utf-8"), flags=re.S)
+    source = page.read_text(encoding="utf-8")
+    text = re.sub(r"<(script|style)\b.*?</\1>", " ", source, flags=re.S)
+    text += " " + " ".join(re.findall(r'content="([^"]*)"', source))   # <meta> text readers and search engines see
     text = html.unescape(re.sub(r"<[^>]+>", " ", text)).replace("*", "")
     return re.sub(r"\s+", " ", text)
 
@@ -78,7 +81,7 @@ def test_each_count_a_page_states_is_current(page, name):
     assert _near(_text(page), n, LABELS[name]), f"{page.name} doesn't state {n} next to '{name}'"
 
 
-@pytest.mark.parametrize("page", PROSE, ids=_name)
+@pytest.mark.parametrize("page", PAGES, ids=_name)
 def test_no_page_states_a_stale_task_total(page):
     # "ran 62 tasks" is the guide's made-up example table, not a claim about the suite
     stated = {int(n) for n in re.findall(r"(?<!ran )\b(\d+) (?:scored |realistic |real-world )?(?:work )?tasks\b", _text(page))}
@@ -115,9 +118,36 @@ def test_llms_txt_lists_the_skill_and_the_user_guide():
 
 
 def test_the_pdf_has_every_section_of_the_html():
-    fitz = pytest.importorskip("fitz", reason="PyMuPDF reads the PDF; it isn't a project dependency")
-    pdf = re.sub(r"\s+", " ", " ".join(page.get_text() for page in fitz.open(GUIDE_PDF)))
+    from pypdf import PdfReader  # in requirements.txt, so CI runs this
+    raw = " ".join(page.extract_text() or "" for page in PdfReader(GUIDE_PDF).pages)
+    pdf = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", raw))   # NFKC turns ligatures such as "ﬃ" into letters
     headings = [re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", h))).strip()
                 for h in re.findall(r"<h[23][^>]*>(.*?)</h[23]>", GUIDE_HTML.read_text(encoding="utf-8"), re.S)]
     missing = [h for h in headings if h and h not in pdf]
     assert not missing, f"USERGUIDE.pdf is older than USERGUIDE.html: print it again (docs/TASKS.md). Missing: {missing}"
+
+
+def _by_use_case() -> dict:
+    """Scored tasks per use case, keyed by the first word of its name (document, research, ..., it, ...)."""
+    counts = {}
+    for t in _tasks():
+        key = t["category"].replace("_", " ").split()[0].lower()
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+@pytest.mark.parametrize("page", [GUIDE_MD, GUIDE_HTML], ids=_name)
+def test_each_use_case_count_in_the_guide_is_current(page):
+    text = _text(page)
+    wrong = {k: n for k, n in _by_use_case().items()
+             if not re.search(rf"\b{k}\b[\w &]{{0,30}}?[|(\s]+{n}\b", text, re.I)}
+    assert not wrong, f"{page.name}: these use cases don't show their current task counts: {wrong}"
+
+
+@pytest.mark.parametrize("page", PROSE, ids=_name)
+def test_use_case_and_time_limit_ranges_are_current(page):
+    text, tasks = _text(page), _tasks()
+    cases = len(_by_use_case())
+    low, high = min(t["max_minutes"] for t in tasks), max(t["max_minutes"] for t in tasks)
+    assert re.search(rf"\b{cases} use cases\b", text), f"{page.name} doesn't say {cases} use cases"
+    assert re.search(rf"\b{low}(?: to |[–-]){high}\b", text), f"{page.name} doesn't give the time limits as {low} to {high}"
