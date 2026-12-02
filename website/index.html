@@ -208,6 +208,11 @@
     .case-bars li { grid-template-columns: 120px minmax(0, 1fr) 22px; }
     .case-foot { flex-wrap: wrap; }
   }
+  @media print {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+    .js .reveal { opacity: 1; transform: none; }
+    .case-calls li, .case-wrong li { opacity: 1; transform: none; }
+  }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
     .js .reveal { opacity: 1; transform: none; }
@@ -433,7 +438,7 @@ python tools/preflight.py</div>
       <li><div>
         <h3>Ask Claude</h3>
         <p>Paste this:</p>
-        <div class="ask"><button type="button" class="copy">Copy</button><span id="ask-text">Evaluate <span data-v="appName">the GAIA desktop app</span>, model <span data-v="model">Gemma-4-E4B-it-GGUF</span>, on the smoke test, using computer use. Follow the ai-pc-evals skill and its <span data-v="skillDoc">gaia.md</span>. Run python tools/preflight.py first. Computer use can't type in a terminal, so prepare and record each task with python -m kwengine prepare and record from your own shell, use computer use only for <span data-v="appShort">GAIA</span>, and once it has quit, grade with python tools/run_eval.py --grade-only &lt;run folder&gt; --agent-closed. Show me the summary at the end.</span></div>
+        <div class="ask"><button type="button" class="copy">Copy</button><span id="ask-text">Evaluate <span data-v="appName">the GAIA desktop app</span>, model <span data-v="model">Gemma-4-E4B-it-GGUF</span>, on the warm-up task verify-02, then the smoke test, using computer use. Follow the ai-pc-evals skill and its <span data-v="skillDoc">gaia.md</span>. Run python tools/preflight.py first. Computer use can't type in a terminal, so prepare and record each task with python -m kwengine prepare and record from your own shell, use computer use only for <span data-v="appShort">GAIA</span>, and once it has quit, grade with python tools/run_eval.py --grade-only &lt;run folder&gt; --agent-closed. Show me the summary at the end.</span></div>
         <p>When Claude asks to use <span data-v="appShort">GAIA</span>, choose <strong>Allow for this session</strong>. Then leave the PC alone until it's done.</p>
       </div></li>
 
@@ -629,7 +634,7 @@ python tools/run_eval.py --agent opencode --model lmstudio/qwen/qwen3.8-27b --su
     tabs.forEach((t, i) => t.addEventListener("click", () => show(i, false)));
     cs.querySelector(".case-play").addEventListener("click", () => show(0, true));
     new IntersectionObserver((entries, o) => entries.forEach(e => {
-      if (e.isIntersecting) { show(0, true); o.disconnect(); }
+      if (e.isIntersecting) { show(0, !still); o.disconnect(); }   // no autoplay for reduced motion
     }), { threshold: 0.35 }).observe(cs);
   }
 </script>
