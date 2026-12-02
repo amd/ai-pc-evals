@@ -42,6 +42,7 @@ build/
 
 # Downloaded or generated documents
 *.pdf
+!docs/USERGUIDE.pdf
 *.xlsx
 *.docx
 *.pptx
