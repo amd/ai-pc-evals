@@ -128,19 +128,25 @@ def test_the_pdf_has_every_section_of_the_html():
 
 
 def _by_use_case() -> dict:
-    """Scored tasks per use case, keyed by the first word of its name (document, research, ..., it, ...)."""
+    """Scored tasks per use case, keyed by its category (document_qa, it_troubleshooting, ...)."""
     counts = {}
     for t in _tasks():
-        key = t["category"].replace("_", " ").split()[0].lower()
-        counts[key] = counts.get(key, 0) + 1
+        counts[t["category"]] = counts.get(t["category"], 0) + 1
     return counts
+
+
+def _use_case_name(category: str) -> str:
+    """A pattern for how the guide names a category: every word, in order ("Review and compliance",
+    "Document Q&A", "Software development")."""
+    words = [r"q\W*a" if w == "qa" else rf"{w}\w*" for w in category.split("_")]
+    return r"\b" + r"\W+(?:and\W+)?".join(words) + r"\b"
 
 
 @pytest.mark.parametrize("page", [GUIDE_MD, GUIDE_HTML], ids=_name)
 def test_each_use_case_count_in_the_guide_is_current(page):
     text = _text(page)
     wrong = {k: n for k, n in _by_use_case().items()
-             if not re.search(rf"\b{k}\b[\w &]{{0,30}}?[|(\s]+{n}\b", text, re.I)}
+             if not re.search(rf"{_use_case_name(k)}[\s|(]+{n}\b", text, re.I)}
     assert not wrong, f"{page.name}: these use cases don't show their current task counts: {wrong}"
 
 
