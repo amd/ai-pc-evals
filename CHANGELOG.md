@@ -16,6 +16,7 @@ records the version and task fingerprint that produced it (`python tools/evalver
 ### Fixes
 
 - **`python tools/check_server.py` runs as its usage says** ([#134](https://github.com/amd/ai-pc-evals/issues/134)). It stopped with `No module named 'kwengine'` before any check; `run_eval.py --check-server` was not affected.
+- **A recurring job Hermes makes in its own scheduler stays within its task** ([#159](https://github.com/amd/ai-pc-evals/issues/159)). The `hermes` entry gives each task its own Hermes home and stops the gateway that runs those jobs; preparing the home adds about 7 s a task. On Linux a separate agent user now removes what it made in `{task_tmp}`.
 
 ## v0.7.3
 
