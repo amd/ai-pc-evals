@@ -16,7 +16,11 @@ NOT_CHECKS = {
     "release.yml": "the release itself",
     "outside-prs.yml": "closes outside pull requests; checks nothing",
     "dependency-review.yml": "reviews a pull request's dependency diff; a tag has none",
+    "doc-audit.yml": "weekly Claude audit of the docs; files issues, gates nothing",
+    "security-audit.yml": "weekly semgrep and Claude review; reports to code scanning, gates nothing",
 }
+#: The scheduled Claude audits: they must never reach the answers.
+AUDITS = ("doc-audit.yml", "security-audit.yml")
 
 
 def jobs(path: Path) -> dict:
@@ -79,6 +83,30 @@ def test_the_issue_filing_jobs_only_run_on_the_weekly_or_manual_run():
                 cond = re.search(r"^    if:\s*(.+)$", block, re.M)
                 assert cond and "github.event_name == 'schedule'" in cond.group(1), f"{path.name}:{job}"
                 assert "'push'" not in cond.group(1)
+
+
+def test_the_claude_audits_never_reach_the_answers():
+    """Claude reads whatever is checked out: no answers environment or passphrase, no inherited secrets, never on a
+    pull request or a tag, secrets/ never checked out, and Claude gets read-only tools."""
+    for name in AUDITS:
+        text = (WORKFLOWS / name).read_text(encoding="utf-8")
+        assert "environment: answers" not in text and "KW_ANSWERS_PASSPHRASE" not in text, name
+        assert "secrets: inherit" not in text and "workflow_call" not in text, name
+        assert not re.search(r"^  (pull_request(_target)?|push):", text, re.M), name
+        for job, block in jobs(WORKFLOWS / name).items():
+            if "actions/checkout@" in block and "claude -p" in block:
+                assert "!/secrets/" in block, f"{name}:{job} must not check out secrets/"
+        for cmd in re.findall(r"claude -p [^<]*", text):
+            assert "--tools Read,Grep,Glob " in cmd and "--disallowedTools Bash,Edit,Write" in cmd, name
+
+
+def test_the_security_audit_shows_counts_only():
+    """The repository is public: the security findings go to code scanning, never to an issue, comment, artifact
+    or the run's summary."""
+    text = (WORKFLOWS / "security-audit.yml").read_text(encoding="utf-8")
+    for public in ("issues: write", "pull-requests: write", "upload-artifact", "GITHUB_STEP_SUMMARY", "cat reply"):
+        assert public not in text, public
+    assert "upload-sarif@" in text
 
 
 # ---- tools/ci_probe_tests.py ---------------------------------------------------------------------------------

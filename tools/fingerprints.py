@@ -608,6 +608,7 @@ OTHER_TEMP_PREFIXES = {
     "kw-regression-": "dev-gc-bisect's planted history, the same the agent gets",
     "kw-agent-": "an agent's own scratch folder",
     "kw-chrome-": "a browser profile for source snapshots",
+    "kw-scoreboard-": "scheduled_eval.py's worktree for a scoreboard pull request",
 }
 
 
