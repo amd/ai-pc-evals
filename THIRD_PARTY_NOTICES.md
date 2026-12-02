@@ -30,6 +30,7 @@ share modified copies of files whose licence forbids changes.
 | Raspberry Pi datasheets and product briefs | kw-02 | [CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/), © Raspberry Pi Ltd. Never redistribute modified copies |
 | Loghub system logs, via Zenodo record 8196385 | kw-09 | The two published terms disagree: the [Zenodo record](https://zenodo.org/records/8196385) says CC BY 4.0, while the [Loghub repository](https://github.com/logpai/loghub) says the logs are for research or academic work only. Downloaded for local use only, never redistributed. Check both before you use or share them |
 | NASA images, and Wikimedia Commons files marked public domain or CC0 | kw-14 | As marked on each file's page |
+| [Samsung Galaxy S24 Ultra with retail box, rear](https://commons.wikimedia.org/wiki/File:Samsung_Galaxy_S24_Ultra_with_retail_box,_rear.jpg), by Benlisquare, via Wikimedia Commons | kw-17 | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Used unmodified |
 | Open-source project files: express, react, kubernetes, vscode, requests, python-pptx, bootstrap, vue, the Apache License text | kw-14, everyday tasks | Each file's own open-source licence (MIT, BSD or Apache-2.0) |
 | ROCm TheRock, checked out at a pinned commit | dev-tr-* | MIT, © Advanced Micro Devices, Inc. |
 | AMD web pages (amd.com, developer.amd.com), saved by `tools/snapshot_sources.py` | pc-01 | © Advanced Micro Devices, Inc. Saved for local use only, never redistributed |
