@@ -69,7 +69,7 @@
   /* Tables */
   table { width: 100%; border-collapse: collapse; margin: 8px 0 24px; font-size: 15.5px; }
   th { text-align: left; font-weight: 400; color: var(--muted); font-size: 14px; border-bottom: 1px solid var(--ink); padding: 8px 10px 8px 0; }
-  td { border-bottom: 1px solid var(--line); padding: 12px 10px 12px 0; vertical-align: top; }
+  td { overflow-wrap: anywhere; border-bottom: 1px solid var(--line); padding: 12px 10px 12px 0; vertical-align: top; }
   td.q { width: 36%; color: var(--ink); font-weight: 700; }
   td .aside { display: block; font-weight: 400; color: var(--muted); font-size: 13px; }
   td.n { width: 44px; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; padding-right: 16px; }
@@ -99,6 +99,8 @@
   ol.steps > li { counter-increment: s; display: grid; grid-template-columns: 44px 1fr; gap: 12px; padding: 16px 0; border-bottom: 1px solid var(--line); }
   ol.steps > li:last-child { border-bottom: 0; }
   ol.steps > li::before { content: counter(s); font-size: 26px; font-weight: 300; color: var(--ink); line-height: 1.1; }
+  ol.steps > li > div { min-width: 0; }
+  ol.steps p, .pull { overflow-wrap: anywhere; }
   ol.steps h3 { margin: 0 0 4px; font-size: 18px; }
   ol.steps p { margin: 0; }
   ol.steps ul { margin: 10px 0 0; padding-left: 18px; }
@@ -383,12 +385,18 @@ All (64)            51/64 · Q 4.2 · 5h 20m · $24.50    44/62 · Q 3.9 · 14h 
     <p>AI PC evals is open source (MIT license), released in versions that each list what changed.</p>
 
     <h3>What you need</h3>
-    <dl class="summary">
-      <div><dt>A test PC</dt><dd>Windows or Linux. The assistants run programs and change files without asking, so don't use a PC with work you care about.</dd></div>
-      <div><dt>Python</dt><dd>3.12 or newer.</dd></div>
-      <div><dt>Claude Code</dt><dd>Signed in. It is the judge, and also an assistant you can test. Without it, the judge can use an Anthropic API key instead.</dd></div>
-      <div><dt>The passphrase</dt><dd>From AMD, for grading. Without it you can still run every task and have it graded later.</dd></div>
-    </dl>
+    <table>
+      <thead><tr><th></th><th>Minimum</th><th>Recommended</th></tr></thead>
+      <tbody>
+        <tr><td class="q">PC</td><td>Windows (with Git for Windows) or Linux, able to run the app or model you test</td><td>An <strong>AMD Ryzen AI Max (Strix Halo) PC with 128 GB of memory</strong>: room for larger local models with a full 65,536-token window</td></tr>
+        <tr><td class="q">Software</td><td><a href="https://www.python.org/downloads/">Python</a> 3.12 or newer, Git, and <a href="https://code.claude.com/docs/en/setup">Claude Code</a>, signed in (it is the judge; an Anthropic API key also works)</td><td>Python 3.13, Windows 11</td></tr>
+        <tr><td class="q">Free disk</td><td>10 GB, plus the models you test (often 6 to 25 GB each)</td><td>50 GB</td></tr>
+        <tr><td class="q">To test a desktop app</td><td>The <a href="https://claude.com/download">Claude desktop app</a> on a Pro, Max or Ultra plan, for computer use</td><td></td></tr>
+        <tr><td class="q">To grade</td><td>The grading passphrase from AMD (without it, runs can be graded later)</td><td></td></tr>
+      </tbody>
+    </table>
+    <p>Use a test PC: the assistants run programs and change files without asking. Claude Code's skill checks these requirements first and tells you what is missing.</p>
+
 
     <h3>Set it up with Claude Code</h3>
     <p>The easiest way is to let Claude Code do it. The evals come with a Claude Code skill: step-by-step instructions it follows to download, install, check and run everything, in the right order.</p>
