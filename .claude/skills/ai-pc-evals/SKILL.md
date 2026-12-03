@@ -31,7 +31,7 @@ When the person asks you to evaluate an agent or an app, do these in order and r
 
 ## Setup checklist for an eval PC
 
-0. **Check the PC meets the requirements, before anything else.** Run these and report each result to the person, with what is missing and how to fix it. Don't install system software (Python, Git, a model server) without asking.
+0. **Check the PC meets the requirements, before anything else.** Run these and report each result to the person, with what is missing and how to fix it.
 
    ```bash
    python --version     # 3.12 or newer (3.13 recommended): python.org, tick "Add python.exe to PATH"
@@ -39,6 +39,16 @@ When the person asks you to evaluate an agent or an app, do these in order and r
    claude --version     # Claude Code, the judge; or an Anthropic API key with --judge-backend api
    python -c "import platform, shutil; print(platform.system(), platform.release(), '|', shutil.disk_usage('.').free // 2**30, 'GB free')"
    ```
+
+   **Install what is missing, with the person's OK.** Ask first, naming each package; then on Windows:
+
+   ```bash
+   winget install -e --id Python.Python.3.13 --accept-package-agreements --accept-source-agreements
+   winget install -e --id Git.Git --accept-package-agreements --accept-source-agreements
+   winget install -e --id Anthropic.ClaudeCode --accept-package-agreements --accept-source-agreements
+   ```
+
+   Windows may show an install prompt: the person approves it. A shell that was already open doesn't see the new installs on its PATH: use the full paths (`%LOCALAPPDATA%\Programs\Python\Python313\python.exe`, `C:\Program Files\Git\bin\bash.exe`) or open a new shell. Without Git, Claude Code's shell is PowerShell: run this skill's Bash commands through Git Bash once it is installed (`& "C:\Program Files\Git\bin\bash.exe" -lc '<command>'`). Then the person signs in to Claude Code for the judge (`claude auth login` opens a browser); you check `claude --version` works. Never install anything they didn't approve.
 
    After step 3 installs the packages, also check memory and the processor:
 
