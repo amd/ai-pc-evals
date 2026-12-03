@@ -1,34 +1,41 @@
 name: website
 
-# Publishes website/ and the user guide to https://ai-pc-evals.com (Cloudflare Workers static assets) when they
-# change on main. Needs two repository secrets: CLOUDFLARE_API_TOKEN (a token with "Workers Scripts: Edit" on the
+# Publishes website/ and the user guide to https://ai-pc-evals.com (Cloudflare Workers static assets):
+#   - after the release workflow succeeds for a vX.Y.Z tag, from that tag's commit, so the site matches a release.
+#     Not on the tag push itself: release.yml publishes with GITHUB_TOKEN, whose events start no other workflow,
+#     and waiting for it means a release that fails publishes nothing;
+#   - by hand: Actions -> website -> Run workflow publishes main, or any branch or tag given as "ref".
+# Needs two repository secrets: CLOUDFLARE_API_TOKEN (a token with "Workers Scripts: Edit" on the
 # account and "Workers Routes: Edit" on both zones) and CLOUDFLARE_ACCOUNT_ID.
 on:
-  push:
-    branches: [main]
-    paths:
-      - website/**
-      - docs/USERGUIDE.html
-      - docs/USERGUIDE.pdf
-      - .github/website/**
-      - .github/workflows/website.yml
+  workflow_run:
+    workflows: [release]
+    types: [completed]
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or tag to publish
+        required: true
+        default: main
 
 permissions:
   contents: read
 
 concurrency:
   group: website
-  cancel-in-progress: false  # never stop an upload halfway; the next push deploys after it
+  cancel-in-progress: false  # never stop an upload halfway; the next publish runs after it
 
 jobs:
   deploy:
-    if: github.repository == 'amd/ai-pc-evals'
+    if: >-
+      github.repository == 'amd/ai-pc-evals' && (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v')))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.event.workflow_run.head_sha }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
