@@ -15,6 +15,7 @@ records the version and task fingerprint that produced it (`python tools/evalver
 - **A small model server window is named, with or without `--check-server`**: a run with a command-line agent reads the server's window once and warns when it is under 65,536 tokens, and a task that fails says so in its error, since Hermes and OpenCode don't ([RUNNING.md](docs/RUNNING.md#checking-a-local-model-server), [#135](https://github.com/amd/ai-pc-evals/issues/135)).
 - **The skill checks the PC first**: the system, Python, Git, Claude Code, free disk, memory and processor, and installs what is missing with the person's OK. An AMD Ryzen AI Max (Strix Halo) PC with 128 GB is recommended for local models ([SKILL.md](.claude/skills/ai-pc-evals/SKILL.md)).
 - **A user guide and a website for newcomers and partners**: the guide explains the evals with no background assumed, in Markdown, HTML and PDF; the website replays a real run, walks through testing AMD GAIA's desktop app with Claude Code, and gives agents one link to every doc ([USERGUIDE.md](docs/USERGUIDE.md), [website/](website/index.html)).
+- **The website is online at [ai-pc-evals.com](https://ai-pc-evals.com)**, and publishes itself after each release, or by hand from `main` ([TASKS.md](docs/TASKS.md#versions-and-the-release-package)).
 
 ### Fixes
 
