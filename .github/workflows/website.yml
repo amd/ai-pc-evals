@@ -1,0 +1,50 @@
+name: website
+
+# Publishes website/ and the user guide to https://ai-pc-evals.com (Cloudflare Workers static assets) when they
+# change on main. Needs two repository secrets: CLOUDFLARE_API_TOKEN (a token with "Workers Scripts: Edit" on the
+# account and "Workers Routes: Edit" on both zones) and CLOUDFLARE_ACCOUNT_ID.
+on:
+  push:
+    branches: [main]
+    paths:
+      - website/**
+      - docs/USERGUIDE.html
+      - docs/USERGUIDE.pdf
+      - .github/website/**
+      - .github/workflows/website.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website
+  cancel-in-progress: false  # never stop an upload halfway; the next push deploys after it
+
+jobs:
+  deploy:
+    if: github.repository == 'amd/ai-pc-evals'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Gather the site
+        run: |
+          mkdir -p _site/docs
+          cp website/index.html website/llms.txt _site/
+          cp docs/USERGUIDE.html docs/USERGUIDE.pdf _site/docs/
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4.171.0 deploy --config .github/website/wrangler.jsonc
+      - name: The site answers
+        run: |
+          for path in / /llms.txt /docs/USERGUIDE /docs/USERGUIDE.pdf; do
+            curl -fsS --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null "https://ai-pc-evals.com$path"
+          done
