@@ -4,9 +4,12 @@
 the counts they state (tasks, difficulty, grader, traps) are the current ones. They are written by hand, so
 this keeps them honest."""
 import html
+import shutil
+import subprocess
 import json
 import re
 import unicodedata
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -157,3 +160,68 @@ def test_use_case_and_time_limit_ranges_are_current(page):
     low, high = min(t["max_minutes"] for t in tasks), max(t["max_minutes"] for t in tasks)
     assert re.search(rf"\b{cases} use cases\b", text), f"{page.name} doesn't say {cases} use cases"
     assert re.search(rf"\b{low}(?: to |[–-]){high}\b", text), f"{page.name} doesn't give the time limits as {low} to {high}"
+
+
+def _scripts(page: Path) -> str:
+    return "\n".join(re.findall(r"<script>(.*?)</script>", page.read_text(encoding="utf-8"), re.S))
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js to check the JavaScript")
+def test_the_website_javascript_parses(tmp_path):
+    script = tmp_path / "site.js"
+    script.write_text(_scripts(SITE), encoding="utf-8")
+    done = subprocess.run(["node", "--check", str(script)], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, f"website/index.html's JavaScript doesn't parse:\n{done.stderr[-800:]}"
+
+
+class _TagChecker(HTMLParser):
+    """Records tags that are closed without being open, or open at the end, outside <script> and <style>."""
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+    OPTIONAL_END = {"p", "li", "dt", "dd", "tr", "td", "th", "thead", "tbody", "option"}
+
+    def __init__(self):
+        super().__init__()
+        self.stack, self.problems = [], []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in self.VOID:
+            self.stack.append((tag, self.getpos()[0]))
+
+    def handle_endtag(self, tag):
+        if tag in self.VOID:
+            return
+        while self.stack and self.stack[-1][0] != tag and self.stack[-1][0] in self.OPTIONAL_END:
+            self.stack.pop()
+        if self.stack and self.stack[-1][0] == tag:
+            self.stack.pop()
+        else:
+            self.problems.append(f"line {self.getpos()[0]}: </{tag}> closes nothing open")
+
+
+@pytest.mark.parametrize("page", [SITE, GUIDE_HTML], ids=_name)
+def test_the_html_is_well_formed(page):
+    checker = _TagChecker()
+    checker.feed(page.read_text(encoding="utf-8"))
+    left = [f"<{tag}> from line {line}" for tag, line in checker.stack if tag not in _TagChecker.OPTIONAL_END]
+    assert not checker.problems and not left, f"{page.name}: {checker.problems + ['never closed: ' + t for t in left]}"
+
+
+def test_every_element_the_website_script_uses_exists():
+    source = SITE.read_text(encoding="utf-8")
+    script = _scripts(SITE)
+    ids = set(re.findall(r'getElementById\("([^"]+)"\)', script))
+    for pair in re.findall(r'\[((?:"[\w-]+",\s*)+"[\w-]+")\]\.forEach\(id', script):
+        ids |= set(re.findall(r'"([\w-]+)"', pair))
+    missing = sorted(i for i in ids if f'id="{i}"' not in source)
+    assert ids and not missing, f"website/index.html's script looks up elements the page doesn't have: {missing}"
+
+
+def test_every_switcher_field_is_defined_for_every_app():
+    source = SITE.read_text(encoding="utf-8")
+    used = set(re.findall(r'data-v="(\w+)"', source)) | set(re.findall(r'data-h="(\w+)"', source))
+    apps = re.search(r"const APPS = \{(.*?)\n  \};", _scripts(SITE), re.S).group(1)
+    entries = re.findall(r"\n    (\w+): \{(.*?)\n    \}", apps, re.S)
+    assert {name for name, _ in entries} == {"gaia", "other"}, "the app switcher's choices changed: update this test"
+    for name, body in entries:
+        keys = set(re.findall(r"\b(\w+):", body))
+        assert used <= keys, f"APPS.{name} doesn't define {sorted(used - keys)}, which the page fills in"
