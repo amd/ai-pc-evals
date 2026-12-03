@@ -1,0 +1,83 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+# Publishes the website (website/) and the user guide to GitHub Pages.
+#
+# When:
+#   - after the release workflow succeeds for a vX.Y.Z tag, from that tag's commit, so the site
+#     always matches a released version. Not on the tag push itself: release.yml publishes the
+#     release with GITHUB_TOKEN, and events made with that token start no other workflow. Waiting
+#     for release.yml also means a release that fails publishes nothing.
+#   - by hand: Actions → website → Run workflow. It publishes main by default, or any branch or
+#     tag given as "ref".
+#
+# Either way the job runs from main's context (workflow_run and workflow_dispatch both do), so the
+# github-pages environment's default rule, deploys from the default branch only, lets it through.
+#
+# What it publishes, as the site's root: website/index.html and website/llms.txt, and the user
+# guide (USERGUIDE.html, .pdf, .md) under docs/, where the page's ../docs/ links resolve.
+#
+# Maintainer setup (one-time): Settings → Pages → Build and deployment → Source: "GitHub Actions".
+# For a custom domain (e.g. ai-pc-evals.com), set it under Settings → Pages → Custom domain and
+# point the domain's DNS at GitHub Pages; this workflow needs no change for it.
+
+name: website
+
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or tag to publish
+        required: true
+        default: main
+
+concurrency:
+  # One publish at a time; a publish in progress finishes rather than leaving the site half-deployed.
+  group: website
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Assemble the site
+        run: |
+          set -euo pipefail
+          mkdir -p _site/docs
+          cp website/index.html website/llms.txt _site/
+          cp docs/USERGUIDE.html docs/USERGUIDE.pdf docs/USERGUIDE.md _site/docs/
+          touch _site/.nojekyll
+          echo "Publishing $(git rev-parse --short HEAD) ($(git describe --tags --always)):"
+          find _site -type f | sort
+
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+      - name: Deploy
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
