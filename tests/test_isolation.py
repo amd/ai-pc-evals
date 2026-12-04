@@ -1062,10 +1062,18 @@ def test_windows_probes_get_gits_own_tools_when_only_its_cmd_folder_is_on_the_ma
     cmd, tools = tmp_path / "Git" / "cmd", tmp_path / "Git" / "usr" / "bin"
     cmd.mkdir(parents=True)
     (cmd / "git.exe").write_bytes(b"")
+    writers = {"now": []}
+    monkeypatch.setattr(isolation, "_windows_writers", lambda path, rights, maintainer: (
+        writers["now"] if path == tools and rights == isolation.WRITE_RIGHTS else pytest.fail(f"{path} {rights}")))
     monkeypatch.setattr(isolation, "machine_path", lambda: f"C:\\Windows\\System32;{cmd}")
     assert isolation.probe_path(python).split(";")[-1] == str(cmd)  # no usr\bin there: nothing added
     tools.mkdir(parents=True)
     assert isolation.probe_path(python).split(";")[-2:] == [str(cmd), str(tools)]
+    # A usr\bin the agent user could change (a Git in C:\Git inherits Authenticated Users' Modify), or whose ACL
+    # can't be read: it could replace a tool the checker trusts, so it is left out.
+    for writers["now"] in (["NT AUTHORITY\\Authenticated Users"], ["kwagent"], None):
+        assert str(tools) not in isolation.probe_path(python).split(";")
+    writers["now"] = []
     # A git.exe in a folder of another name (a portable Git's bin) or none at all: nothing guessed.
     (tmp_path / "Git" / "bin").mkdir()
     (cmd / "git.exe").rename(tmp_path / "Git" / "bin" / "git.exe")
