@@ -9,6 +9,7 @@ records the version and task fingerprint that produced it (`python tools/evalver
 
 - **The website and the user guide describe the tasks and the grading as they are**: pass or fail comes from a checker script, the judge or both; the judge's control test is a separate maintainer tool; most tasks, not all, have input files; two tasks need image input ([USERGUIDE.md](docs/USERGUIDE.md)).
 - **The skill's route for the Claude desktop app covers what a run with GAIA 0.25.4 found**: where GAIA's Private switch, time, copy button and version are, a clipboard check before recording, folder pickers, and that this route skips the runner's audit and preflight ([app-operator.md](.claude/skills/ai-pc-evals/app-operator.md#which-path), [gaia.md](.claude/skills/ai-pc-evals/gaia.md)).
+- **The skill says what to do when it is newer than the release it downloads**: the website's link reads the skill from `main`, and a step the latest release lacks is skipped and reported, not worked around ([SKILL.md](.claude/skills/ai-pc-evals/SKILL.md)).
 
 ## v0.8.0
 
