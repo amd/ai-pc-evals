@@ -71,3 +71,6 @@ Thumbs.db
 
 # The assistant suite's documents are committed task inputs, whatever their type.
 !knowledgework/assistant/corpus/**
+
+# The website as it is uploaded (.github/workflows/website.yml)
+_site/

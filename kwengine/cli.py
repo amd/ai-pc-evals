@@ -242,6 +242,11 @@ def _path(value: Optional[str]) -> Optional[Path]:
     return Path(value).expanduser() if value else None
 
 
+def _text(value: str) -> str:
+    """*value* as compared with a prompt: no byte-order mark, one kind of line ending, no space around it."""
+    return value.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
 def require_psutil() -> None:
     """Stop before any work when psutil, a requirement, is missing: grading kills a probe's process tree with it
     (and the recorder checks ffmpeg with it), and without it a probe that hangs would be left running."""
@@ -305,8 +310,16 @@ def run(args: argparse.Namespace) -> None:
             return
         if action == "record":
             answer = Path(args.answer_file).read_text(encoding="utf-8")
+            run = workspace.read_run(Path(args.run_dir))
+            # A missed click on the app's copy button leaves the pasted prompt on the clipboard: never the answer,
+            # with --force or without.
+            prompt = (run["tasks"].get(args.task_id) or {}).get("prompt") or ""
+            if prompt.strip() and _text(answer) == _text(prompt):
+                raise ValueError(f"{args.answer_file} holds the prompt of {args.task_id}, not the agent's answer "
+                                 "(the clipboard still held the prompt): copy the answer from the app again, save "
+                                 "it in that file, and record again")
             # A run recorded by hand can't be stopped at its cap: past it, it is graded as timed out.
-            cap = workspace.time_cap_seconds(workspace.read_run(Path(args.run_dir)), args.task_id)
+            cap = workspace.time_cap_seconds(run, args.task_id)
             over = workspace.time_cap_error(args.wall_seconds, cap) if args.outcome != "did-not-run" else ""
             path = workspace.record(
                 Path(args.run_dir),
