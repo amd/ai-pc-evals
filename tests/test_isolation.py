@@ -146,6 +146,8 @@ def test_posix_run_as_goes_through_sudo_in_a_login_shell_with_the_overlay(posix,
     overlay, prompt = fake.input.split(b"\0\0", 1)
     assert b"PYTHONUTF8=1" in overlay.split(b"\0")
     assert b"GIT_CONFIG_KEY_0=safe.directory" in overlay.split(b"\0")  # git works in the maintainer's task folders
+    assert f"GIT_CONFIG_VALUE_1={tmp_path.resolve().as_posix()}/*".encode() in overlay.split(b"\0")  # only there
+    assert b"GIT_CONFIG_VALUE_0=*" not in overlay.split(b"\0")
     assert prompt == "prompt ↑".encode("utf-8")  # no cmd.exe here: newlines and any character pass as they are
 
 
@@ -358,23 +360,23 @@ def test_run_as_returns_output_exit_code_and_stdin_and_leaves_nothing_behind(tmp
     assert not any((home / ".runas").iterdir())  # the prompt and the raw output are not left for later agents
 
 
-
 @pytest.mark.skipif(not WINDOWS or not shutil.which("git"), reason="runas and batch files are Windows-only; needs git")
-def test_git_works_as_the_agent_user_in_a_folder_it_does_not_own(tmp_path, home, monkeypatch):
+def test_git_works_as_the_agent_user_in_the_task_folder_it_does_not_own_and_nowhere_else(tmp_path, home, monkeypatch):
     # The task folders belong to the maintainer (Administrators, from an elevated prompt): git refuses them for the
-    # agent user unless the batch file trusts every folder. GIT_TEST_ASSUME_DIFFERENT_OWNER makes git see another
-    # owner, as kwagent would.
+    # agent user unless the batch file trusts them. GIT_TEST_ASSUME_DIFFERENT_OWNER makes git see another owner, as
+    # kwagent would; no system or global config (a CI image trusts every folder there).
     monkeypatch.setattr(isolation.subprocess, "run", _fake_runas([]))
-    (tmp_path / "task").mkdir()
-    subprocess.run(["git", "init", "-q", str(tmp_path / "task")], check=True)
-    env = {**os.environ, "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}
-    out, err, rc, _ = isolation.run_as("kwagent", [shutil.which("git"), "status", "--porcelain"], timeout=60,
-                                       cwd=tmp_path / "task", env=env)
-    assert rc == 0 and "dubious ownership" not in err
+    git = shutil.which("git")
+    for repo in ("task", "task/project", "elsewhere"):
+        (tmp_path / repo).mkdir()
+        subprocess.run([git, "init", "-q", str(tmp_path / repo)], check=True)
+    env = {**os.environ, "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CONFIG_GLOBAL": os.devnull}
     for clean in (False, True):  # an agent's run, and a probe's (clean=True)
-        out, err, rc, _ = isolation.run_as("kwagent", [shutil.which("git"), "config", "--get-all", "safe.directory"],
-                                           timeout=60, cwd=tmp_path / "task", env={}, clean=clean)
-        assert (rc, out.strip()) == (0, "*")
+        for where, refused in (("task", False), ("task/project", False), ("elsewhere", True)):
+            out, err, rc, _ = isolation.run_as("kwagent", [git, "-C", str(tmp_path / where), "status", "--porcelain"],
+                                               timeout=60, cwd=tmp_path / "task", env=env, clean=clean)
+            assert ("dubious ownership" in err) == refused and (rc != 0) == refused, (where, err)
 
 
 @pytest.mark.skipif(not WINDOWS, reason="runas and batch files are Windows-only")
@@ -994,9 +996,9 @@ def test_cmd_never_runs_the_agent_users_autorun(windows, tmp_path, home, monkeyp
         assert calls[-1][3].startswith("C:\\Windows\\System32\\cmd.exe /d /c ")
 
 
-
-def test_windows_git_trusts_the_task_folders_for_an_agent_and_a_probe(windows, tmp_path, home, monkeypatch):
-    # The same as on Linux: set through git's environment config, never written to the agent user's git config.
+def test_windows_git_trusts_the_task_folder_for_an_agent_and_a_probe(windows, tmp_path, home, monkeypatch):
+    # The same as on Linux: set through git's environment config, never written to the agent user's git config,
+    # and for the task folder and what is under it only, never every folder (safe.directory=*).
     seen = []
     real_wrapper = isolation.wrapper
     monkeypatch.setattr(isolation, "wrapper", lambda cmd, cwd, overlay, work, clean=False: (
@@ -1007,9 +1009,11 @@ def test_windows_git_trusts_the_task_folders_for_an_agent_and_a_probe(windows, t
     isolation.run_as("kwagent", ["agent.exe"], timeout=0.05, cwd=tmp_path, env={"PYTHONUTF8": "1"})
     isolation.run_as("kwagent", [r"C:\Py\python.exe"], timeout=0.05, cwd=tmp_path, env={}, clean=True,
                      always={"PATH": r"C:\Py"})
+    folder = tmp_path.resolve().as_posix()
     for overlay in seen:
-        assert {k: overlay[k] for k in isolation.GIT_TRUSTS_EVERY_FOLDER} == {
-            "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"}
+        assert {k: v for k, v in overlay.items() if k.startswith("GIT_CONFIG")} == {
+            "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": folder,
+            "GIT_CONFIG_KEY_1": "safe.directory", "GIT_CONFIG_VALUE_1": folder + "/*"}
     assert len(seen) == 2 and seen[0]["PYTHONUTF8"] == "1" and seen[1]["PATH"] == r"C:\Py"
 
 

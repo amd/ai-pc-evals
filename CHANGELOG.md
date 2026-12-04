@@ -18,6 +18,7 @@ records the version and task fingerprint that produced it (`python tools/evalver
 - **The skill's route for the Claude desktop app covers what a run with GAIA 0.25.4 found**: where GAIA's Private switch, time, copy button and version are, a clipboard check before recording, folder pickers, and that this route skips the runner's audit and preflight ([app-operator.md](.claude/skills/ai-pc-evals/app-operator.md#which-path), [gaia.md](.claude/skills/ai-pc-evals/gaia.md)).
 - **The skill says what to do when it is newer than the release it downloads**: the website's link reads the skill from `main`, and a step the latest release lacks is skipped and reported, not worked around ([SKILL.md](.claude/skills/ai-pc-evals/SKILL.md)).
 - **The skill covers what a full GAIA run with a cloud model found**: how to tell a question that stalls a task from one that only offers more, how many permission prompts coding tasks raise, which harmless-looking requests outside the task folder to deny, and a refused web search ([app-operator.md](.claude/skills/ai-pc-evals/app-operator.md#your-role), [gaia.md](.claude/skills/ai-pc-evals/gaia.md)).
+- **Git works in the task folders under Layer 4 on Windows** ([#181](https://github.com/amd/ai-pc-evals/issues/181)). It refused them as "dubious ownership"; on both systems it now trusts the task folder and what is under it, no longer every folder as on Linux, without writing to the agent user's git config ([secrets/README.md](secrets/README.md#layer-4-a-separate-windows-user-required-for-published-numbers)).
 
 ## v0.8.0
 
@@ -41,7 +42,6 @@ A minor release over v0.7.3. New: a user guide and a website for newcomers and p
 - **`python tools/check_server.py` runs as its usage says** ([#134](https://github.com/amd/ai-pc-evals/issues/134)). It stopped with `No module named 'kwengine'` before any check; `run_eval.py --check-server` was not affected.
 - **An `agents.json` entry's own `HOME` or `USERPROFILE` now reaches a separate agent user** ([#162](https://github.com/amd/ai-pc-evals/issues/162)), so a home of the task's own (`{task_tmp}`) works under Layer 4; the runner's own profile variables still stay with the runner ([ADDING_AN_AGENT.md](docs/ADDING_AN_AGENT.md#running-as-a-separate-user)).
 - **A recurring job Hermes makes in its own scheduler stays within its task** ([#159](https://github.com/amd/ai-pc-evals/issues/159)). The `hermes` entry gives each task its own Hermes home and stops the gateway that runs those jobs; preparing the home adds about 7 s a task. On Linux a separate agent user now removes what it made in `{task_tmp}`.
-- **Git works in the task folders under Layer 4 on Windows** ([#181](https://github.com/amd/ai-pc-evals/issues/181)). As the agent user, it refused them as "dubious ownership", in the agent's run and in the checker's copy; every git command there now trusts every folder, as on Linux, without writing to the agent user's git config ([secrets/README.md](secrets/README.md#layer-4-a-separate-windows-user-required-for-published-numbers)).
 
 ### Known limits
 
