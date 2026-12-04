@@ -16,6 +16,7 @@ NOT_CHECKS = {
     "release.yml": "the release itself",
     "doc-audit.yml": "weekly Claude audit of the docs; files issues, gates nothing",
     "security-audit.yml": "weekly semgrep and Claude review; reports to code scanning, gates nothing",
+    "website.yml": "publishes the website after a release, or by hand; gates nothing",
 }
 #: The scheduled Claude audits: they must never reach the answers.
 AUDITS = ("doc-audit.yml", "security-audit.yml")
