@@ -18,6 +18,7 @@ records the version and task fingerprint that produced it (`python tools/evalver
 - **The skill's route for the Claude desktop app covers what a run with GAIA 0.25.4 found**: where GAIA's Private switch, time, copy button and version are, a clipboard check before recording, folder pickers, and that this route skips the runner's audit and preflight ([app-operator.md](.claude/skills/ai-pc-evals/app-operator.md#which-path), [gaia.md](.claude/skills/ai-pc-evals/gaia.md)).
 - **The skill says what to do when it is newer than the release it downloads**: the website's link reads the skill from `main`, and a step the latest release lacks is skipped and reported, not worked around ([SKILL.md](.claude/skills/ai-pc-evals/SKILL.md)).
 - **The skill covers what a full GAIA run with a cloud model found**: how to tell a question that stalls a task from one that only offers more, how many permission prompts coding tasks raise, which harmless-looking requests outside the task folder to deny, and a refused web search ([app-operator.md](.claude/skills/ai-pc-evals/app-operator.md#your-role), [gaia.md](.claude/skills/ai-pc-evals/gaia.md)).
+- **Git works in the task folders under Layer 4 on Windows** ([#181](https://github.com/amd/ai-pc-evals/issues/181)). It refused them as "dubious ownership"; on both systems it now trusts the task folder and what is under it, no longer every folder as on Linux, without writing to the agent user's git config ([secrets/README.md](secrets/README.md#layer-4-a-separate-windows-user-required-for-published-numbers)).
 
 ## v0.8.0
 
