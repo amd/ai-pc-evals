@@ -56,8 +56,16 @@ class Fake:
                 self.reply(*fake.routes.get(self.path, (404, "not found")))
 
             def do_POST(self):  # noqa: N802
-                fake.posts.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-                self.reply(*fake.routes["POST"])
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                route = fake.routes.get("POST " + self.path)  # e.g. "POST /tokenize"; else the chat reply
+                if route is None:
+                    fake.posts.append(body)
+                    route = fake.routes["POST"]
+                answer = route(body) if callable(route) else route
+                if answer is None:  # drop the connection without a reply
+                    self.close_connection = True
+                    return
+                self.reply(*answer)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.server.server_address[1]
@@ -367,3 +375,192 @@ def test_run_eval_passes_a_manual_agents_model_as_a_label(monkeypatch):
     monkeypatch.setattr(cs, "run_checks", run_checks)
     run_eval.check_model_server("Qwen3.6 35B", False, manual=True)
     assert seen == {"model": "Qwen3.6 35B", "label": True, "metrics": False}
+
+
+def test_context_only_reads_the_window_without_asking_the_model(fake):
+    srv = fake(llama_routes(n_ctx=8192))
+    checks = cs.run_checks(srv.root + "/v1", "qwen", context_only=True)
+    assert [c.key for c in checks] == ["server", "context"] and srv.posts == []  # no tool-call request
+    assert checks[1].status == "FAIL" and checks[1].window == 8192
+    assert cs.run_checks(fake(llama_routes()).root + "/v1", "qwen", context_only=True)[1].window == 65536
+
+
+def test_a_small_window_is_warned_about_and_named_on_a_failed_task(tmp_path, monkeypatch, capsys):
+    """#135: Hermes fails with only 'couldn't confirm how this turn ended' on a window under 64K, and OpenCode
+    stops without a word when it fills; the runner says what it knows about the window, for any agent."""
+    import run_eval
+    from agents.command import CommandAgent
+
+    assert run_eval.small_window_hint(None) == "" and run_eval.small_window_hint(65536) == ""
+    assert "window was 8,192 tokens, under the 65,536" in run_eval.small_window_hint(8192)
+    small = [cs.Check("server", "ok", "here"), cs.Check("context", "FAIL", "8,192 tokens (slot n_ctx), under 65,536", 8192)]
+    seen = []
+    monkeypatch.setattr(cs, "run_checks", lambda base=None, **kw: seen.append(base) or (small if kw.get("context_only") else []))
+    monkeypatch.setenv("KW_LOCAL_BASE_URL", "http://127.0.0.1:8081/v1")
+    # An entry that names the server ({base_url}): that is the one read, not a guess among the servers running here.
+    agent = CommandAgent("cli", {"cmd": [sys.executable, "-c", "import sys; print('no reply'); sys.exit(1)", "{base_url}"]})
+    monkeypatch.setattr(run_eval, "EVAL_HOME", tmp_path / "home")
+    monkeypatch.setattr(run_eval, "get_agent", lambda name, model: agent)
+    run_dir = run_eval.run("cli", "m", "verify", ["verify-02"], tmp_path / "out", tmp_path / "fx", "m", do_grade=False)
+    out = capsys.readouterr().out
+    assert "warning:    the model server's window is 8,192 tokens (slot n_ctx), under 65,536" in out
+    assert seen == ["http://127.0.0.1:8081/v1"]
+    result = json.loads((run_dir / ".records" / "verify-02" / "result.json").read_text(encoding="utf-8"))
+    assert result["error"].endswith("(the model server's window was 8,192 tokens, under the 65,536 most agents need: "
+                                    "python tools/check_server.py)")
+
+
+def test_no_window_when_no_one_server_can_be_told_or_reading_it_fails(monkeypatch):
+    import run_eval
+
+    monkeypatch.setattr(cs, "run_checks", lambda **kw: [cs.Check("server", "FAIL", "several model servers")])
+    assert run_eval.server_window("m") is None
+    def boom(**kw):
+        raise OSError("psutil gone")
+    monkeypatch.setattr(cs, "run_checks", boom)
+    assert run_eval.server_window("m") is None  # a warning only: the run goes on
+
+
+def test_the_script_runs_as_its_usage_says(tmp_path):
+    """python tools/check_server.py puts only tools/ on the path: kwengine (the scrubber) must still import."""
+    import os
+    import subprocess
+
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "KW_LOCAL_BASE_URL")}
+    done = subprocess.run([sys.executable, str(Path(cs.__file__)), "--base-url", "http://127.0.0.1:9/v1"],
+                          capture_output=True, text=True, cwd=tmp_path, env=env, timeout=120)
+    assert "ModuleNotFoundError" not in done.stderr, done.stderr
+    assert done.stdout.startswith("server:") and "FAIL" in done.stdout
+
+
+def tokenize(body):
+    """llama-server's POST /tokenize, at four characters a token."""
+    return 200, {"tokens": [0] * (len(body["content"]) // 4)}
+
+
+def recall(cap=None):
+    """A chat reply that names the code word from the prompt and counts its tokens at four characters each, up to
+    *cap* (an app that keeps only the last *cap* tokens of a longer prompt)."""
+    def answer(body):
+        prompt = body["messages"][0]["content"]
+        code = prompt.split("The code word is ")[1].split(".")[0]
+        read = len(prompt) // 4
+        return 200, {**text_reply(code if not cap or read <= cap else "?"), "usage": {"prompt_tokens": min(read, cap or read)}}
+    return answer
+
+
+def test_fill_reads_a_full_window_and_recalls_the_start(fake, capsys):
+    srv = fake(llama_routes())
+    srv.routes["POST /tokenize"] = tokenize
+    srv.routes["POST"] = lambda body: (200, CALL) if "tools" in body else recall()(body)
+    assert cs.main(["--base-url", srv.root + "/v1", "--model", "qwen", "--fill"]) == 0
+    out = capsys.readouterr().out
+    assert "fill:       ok (" in out and "recalled a word from the start" in out
+    prompt = srv.posts[-1]["messages"][0]["content"]
+    assert 0.85 * 65536 <= len(prompt) / 4 <= 0.9 * 65536  # sized to 90% of the window, no more
+
+
+def test_fill_runs_only_when_asked(fake):
+    srv = fake(llama_routes())
+    checks = cs.run_checks(srv.root + "/v1", "qwen")
+    assert "fill" not in by_key(checks) and len(srv.posts) == 1
+
+
+def test_fill_names_a_prompt_the_server_cut_short(fake):
+    # what Ollama does with its default num_ctx: it keeps the end of the prompt and says so in usage
+    srv = fake(llama_routes(owner="library"))
+    srv.routes.pop("/slots"), srv.routes.pop("/props")
+    srv.routes["POST"] = lambda body: (200, CALL) if "tools" in body else recall(cap=4096)(body)
+    c = by_key(cs.run_checks(srv.root + "/v1", "qwen", fill=0.9))["fill"]
+    assert c.status == "FAIL" and "read only 4,096" in c.text and "num_ctx" in c.text
+    assert "window is unknown: sized for 65,536" in c.text
+
+
+def test_fill_reports_out_of_memory(fake):
+    srv = fake(llama_routes())
+    srv.routes["POST"] = lambda body: (200, CALL) if "tools" in body else (
+        500, {"error": {"message": "ggml_vulkan: Device memory allocation failed: ErrorOutOfDeviceMemory"}})
+    c = by_key(cs.run_checks(srv.root + "/v1", "qwen", fill=0.9))["fill"]
+    assert c.status == "FAIL" and c.text.startswith("out of memory on a") and "smaller -c" in c.text
+
+
+def test_fill_reports_a_window_smaller_than_reported(fake):
+    srv = fake(llama_routes())
+    srv.routes["POST"] = lambda body: (200, CALL) if "tools" in body else (
+        400, {"error": {"message": "the request exceeds the available context size"}})
+    c = by_key(cs.run_checks(srv.root + "/v1", "qwen", fill=0.9))["fill"]
+    assert c.status == "FAIL" and "smaller than the 65,536 tokens it reports" in c.text
+
+
+def test_fill_reports_a_server_that_crashed(fake, monkeypatch):
+    monkeypatch.setattr(cs, "CRASH_WAIT_S", 0)
+    srv = fake(llama_routes())
+
+    def crash(body):
+        if "tools" in body:
+            return 200, CALL
+        threading.Thread(target=lambda: (srv.server.shutdown(), srv.server.server_close())).start()
+        return None
+    srv.routes["POST"] = crash
+    c = by_key(cs.run_checks(srv.root + "/v1", "qwen", fill=0.9))["fill"]
+    assert c.status == "FAIL" and "stopped answering" in c.text and "crashed" in c.text
+
+
+def test_fill_without_a_tokenizer_sizes_by_the_servers_token_count(fake):
+    srv = fake(llama_routes())  # no POST /tokenize: the chat reply route answers it, which isn't a token list
+    srv.routes["POST"] = lambda body: (200, CALL) if "tools" in body else (
+        recall()(body) if "messages" in body else (404, "not found"))
+    c = by_key(cs.run_checks(srv.root + "/v1", "qwen", fill=0.5))["fill"]
+    assert c.status == "ok" and "tokens read" in c.text
+    prompt = srv.posts[-1]["messages"][0]["content"]
+    assert 0.45 * 65536 <= len(prompt) / 4 <= 0.5 * 65536
+
+
+def test_fill_tells_the_models_recall_apart_from_the_server(fake):
+    srv = fake(llama_routes())
+    srv.routes["POST /tokenize"] = tokenize
+    srv.routes["POST"] = lambda body: (200, CALL) if "tools" in body else (
+        200, {**text_reply("I don't know."), "usage": {"prompt_tokens": len(body["messages"][0]["content"]) // 4}})
+    c = by_key(cs.run_checks(srv.root + "/v1", "qwen", fill=0.9))["fill"]
+    assert c.status == "note" and "not the server" in c.text
+
+
+def test_fill_takes_a_share_between_0_and_1(capsys):
+    with pytest.raises(SystemExit):
+        cs.main(["--fill", "1.5"])
+    assert "between 0 and 1" in capsys.readouterr().err
+
+
+def test_fill_without_any_token_count_sizes_by_characters_and_says_so(fake):
+    srv = fake(llama_routes(owner="library"))
+    srv.routes.pop("/slots"), srv.routes.pop("/props")
+
+    def no_usage(body):
+        if "tools" in body:
+            return 200, CALL
+        prompt = body["messages"][0]["content"]
+        return 200, text_reply(prompt.split("The code word is ")[1].split(".")[0])
+    srv.routes["POST"] = no_usage
+    c = by_key(cs.run_checks(srv.root + "/v1", "qwen", fill=0.9))["fill"]
+    assert c.status == "ok" and "recalled" in c.text
+    prompt = srv.posts[-1]["messages"][0]["content"]
+    assert 0.8 * 0.9 * 65536 <= len(prompt) / 4 <= 0.9 * 65536
+
+
+def test_fill_sizes_by_the_servers_count_when_it_cuts_long_prompts(fake):
+    # the short calibration prompts fit an app's small window, so the count is right and the full prompt is cut
+    srv = fake(llama_routes(owner="library"))
+    srv.routes.pop("/slots"), srv.routes.pop("/props")
+    srv.routes["POST"] = lambda body: (200, CALL) if "tools" in body else recall(cap=4096)(body)
+    cs.run_checks(srv.root + "/v1", "qwen", fill=0.9)
+    prompt = srv.posts[-1]["messages"][0]["content"]
+    assert 0.85 * 0.9 * 65536 <= len(prompt) / 4 <= 0.9 * 65536
+
+
+def test_fill_refused_by_a_server_that_reports_no_window_names_the_apps_setting(fake):
+    srv = fake(llama_routes(owner="library"))
+    srv.routes.pop("/slots"), srv.routes.pop("/props")
+    srv.routes["POST"] = lambda body: (200, CALL) if "tools" in body else (
+        400, {"error": "the context length of 4096 tokens is exceeded"})
+    c = by_key(cs.run_checks(srv.root + "/v1", "qwen", fill=0.9))["fill"]
+    assert c.status == "FAIL" and "smaller than the 65,536 tokens an agent needs" in c.text and "it reports" not in c.text
