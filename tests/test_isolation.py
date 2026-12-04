@@ -358,6 +358,25 @@ def test_run_as_returns_output_exit_code_and_stdin_and_leaves_nothing_behind(tmp
     assert not any((home / ".runas").iterdir())  # the prompt and the raw output are not left for later agents
 
 
+
+@pytest.mark.skipif(not WINDOWS or not shutil.which("git"), reason="runas and batch files are Windows-only; needs git")
+def test_git_works_as_the_agent_user_in_a_folder_it_does_not_own(tmp_path, home, monkeypatch):
+    # The task folders belong to the maintainer (Administrators, from an elevated prompt): git refuses them for the
+    # agent user unless the batch file trusts every folder. GIT_TEST_ASSUME_DIFFERENT_OWNER makes git see another
+    # owner, as kwagent would.
+    monkeypatch.setattr(isolation.subprocess, "run", _fake_runas([]))
+    (tmp_path / "task").mkdir()
+    subprocess.run(["git", "init", "-q", str(tmp_path / "task")], check=True)
+    env = {**os.environ, "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}
+    out, err, rc, _ = isolation.run_as("kwagent", [shutil.which("git"), "status", "--porcelain"], timeout=60,
+                                       cwd=tmp_path / "task", env=env)
+    assert rc == 0 and "dubious ownership" not in err
+    for clean in (False, True):  # an agent's run, and a probe's (clean=True)
+        out, err, rc, _ = isolation.run_as("kwagent", [shutil.which("git"), "config", "--get-all", "safe.directory"],
+                                           timeout=60, cwd=tmp_path / "task", env={}, clean=clean)
+        assert (rc, out.strip()) == (0, "*")
+
+
 @pytest.mark.skipif(not WINDOWS, reason="runas and batch files are Windows-only")
 def test_a_cmd_shim_agent_returns_to_the_wrapper(tmp_path, home, monkeypatch):
     # npm installs Claude Code as claude.cmd: without `call` the wrapper never wrote the exit code and every run
@@ -973,6 +992,25 @@ def test_cmd_never_runs_the_agent_users_autorun(windows, tmp_path, home, monkeyp
         isolation.run_as("kwagent", [r"C:\Py\python.exe"], timeout=0.05, cwd=tmp_path, env={}, clean=clean)
         assert calls[-1][:3] == ["runas", "/savecred", "/user:kwagent"]
         assert calls[-1][3].startswith("C:\\Windows\\System32\\cmd.exe /d /c ")
+
+
+
+def test_windows_git_trusts_the_task_folders_for_an_agent_and_a_probe(windows, tmp_path, home, monkeypatch):
+    # The same as on Linux: set through git's environment config, never written to the agent user's git config.
+    seen = []
+    real_wrapper = isolation.wrapper
+    monkeypatch.setattr(isolation, "wrapper", lambda cmd, cwd, overlay, work, clean=False: (
+        seen.append(dict(overlay)), real_wrapper(cmd, cwd, overlay, work, clean=clean))[1])
+    monkeypatch.setattr(isolation.subprocess, "run", _fake_runas([], run_it=False))
+    monkeypatch.setattr(isolation, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(isolation, "stop_user_processes", lambda user: (True, "stopped"))
+    isolation.run_as("kwagent", ["agent.exe"], timeout=0.05, cwd=tmp_path, env={"PYTHONUTF8": "1"})
+    isolation.run_as("kwagent", [r"C:\Py\python.exe"], timeout=0.05, cwd=tmp_path, env={}, clean=True,
+                     always={"PATH": r"C:\Py"})
+    for overlay in seen:
+        assert {k: overlay[k] for k in isolation.GIT_TRUSTS_EVERY_FOLDER} == {
+            "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"}
+    assert len(seen) == 2 and seen[0]["PYTHONUTF8"] == "1" and seen[1]["PATH"] == r"C:\Py"
 
 
 def test_posix_a_probe_never_reads_the_agent_users_startup_files(posix, tmp_path, monkeypatch):
