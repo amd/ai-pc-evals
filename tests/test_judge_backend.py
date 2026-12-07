@@ -3,6 +3,7 @@
 """The judge's api backend (the Anthropic Messages API, no Claude Code), against a faked client: it sends what
 ``claude -p`` gets, parses the same way, retries what is transient, and says in the scorecard which backend judged.
 No live call, unless KW_JUDGE_API_LIVE=1 (and ANTHROPIC_API_KEY) is set."""
+import importlib
 import json
 import os
 import re
@@ -13,14 +14,14 @@ from types import SimpleNamespace
 import anthropic
 import pytest
 
-try:  # the HTTP library the installed SDK is built on: httpx2 from anthropic 2.x, httpx before
-    import httpx2 as httpx
-except ImportError:
-    import httpx
-
 from kwengine import _support as ft
 from kwengine import cli, grade
 from test_kwengine import GOOD_SUMMARY, SMOKE, _no_credentials_or_keys, _prepared, _record  # noqa: F401
+
+#: The HTTP library the installed SDK is built on (httpx, or httpx2 in anthropic 2.x): the package its default
+#: client derives from, not whichever happens to be installed too.
+httpx = importlib.import_module(next(c for c in anthropic.DefaultHttpxClient.__mro__[1:]
+                                     if not c.__module__.startswith("anthropic")).__module__.split(".")[0])
 
 KEY = "sk-ant-api03-" + "k" * 40
 #: Read before the shared fixture takes ANTHROPIC_API_KEY out of each test's environment.
