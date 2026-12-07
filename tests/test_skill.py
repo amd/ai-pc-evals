@@ -180,7 +180,7 @@ def test_the_release_zip_ships_the_skill(tmp_path, monkeypatch):
     assert len(ALL_SKILL_FILES) >= 6
     for f in ALL_SKILL_FILES:
         assert f.relative_to(REPO).as_posix() in names, f"{f.name} is not in the release zip"
-    assert not any(n.startswith(".claude/") and not n.startswith(".claude/skills/") for n in names)
+    assert not any(n.startswith(".claude/") and not n.startswith(package.CLAUDE_SHIPPED) for n in names)
 
 
 def test_the_skill_is_not_part_of_the_task_fingerprint():
