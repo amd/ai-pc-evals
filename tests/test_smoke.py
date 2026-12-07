@@ -132,3 +132,19 @@ def test_check_run_without_records(tmp_path):
     (run_dir / "kw-run.json").unlink()
     assert smoke.check_run(run_dir, "t1", ["summary.md"]) == [f"no kw-run.json in {run_dir}"]
     assert smoke.check_run(_run(tmp_path / "b"), "t2", []) == ["kw-run.json does not list t2"]
+
+
+def test_a_link_from_claude_md_or_the_skill_to_a_file_the_zip_leaves_out_is_reported(tmp_path):
+    root = _copy(tmp_path)
+    skill = root / ".claude" / "skills" / "ai-pc-evals"
+    skill.mkdir(parents=True)
+    (root / "docs").mkdir()
+    (root / "docs" / "RESULTS.md").write_text("# Results\n", encoding="utf-8")
+    (root / "CLAUDE.md").write_text("[results](docs/RESULTS.md#x) [web](https://x.org) `[code](no.md)`\n",
+                                    encoding="utf-8")
+    (skill / "SKILL.md").write_text("[results](../../../docs/RESULTS.md)\n", encoding="utf-8")
+    assert smoke.agent_doc_links(root) == []
+    (skill / "troubleshooting.md").write_text("one\n[tests](../../../tests/test_x.py)\n", encoding="utf-8")
+    assert smoke.agent_doc_links(root) == [".claude/skills/ai-pc-evals/troubleshooting.md:2: ../../../tests/test_x.py"]
+    (root / "CLAUDE.md").unlink()
+    assert "missing from the package" in smoke.agent_doc_links(root)[0]

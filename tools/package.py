@@ -28,7 +28,7 @@ import evalversion  # noqa: E402
 
 #: Never shipped: development-only files.
 EXCLUDE_PREFIXES = ("tests/", ".github/", ".gitignore", ".gitattributes", "pytest.ini", "ruff.toml",
-                    "requirements-dev.txt", "CONTRIBUTING.md", "REVIEW.md",
+                    "requirements-dev.txt", "REVIEW.md",
                     # The maintainers' Claude Code subagents, commands and skills: for working on the repo.
                     ".claude/agents/", ".claude/commands/", ".claude/skills/pr-backlog-triage/")
 #: What ships from .claude/: the operators' skill, and the settings that hold the answer guard (tools/guard_answers.py).

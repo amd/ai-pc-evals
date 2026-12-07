@@ -326,6 +326,36 @@ def _run_as_posix(user: str, cmd: List[str], *, timeout: float, cwd: Path, env: 
     return out, err, proc.returncode, False
 
 
+#: The most a check that the agent user can find its program may take, once started.
+FIND_SECONDS = 60
+
+
+def find_program(user: str, program: str) -> Tuple[Optional[str], str]:
+    """The full path *user* would start for *program*, and "", or None and why not. It is looked up as that user,
+    on its own PATH and in its own environment (Linux: its login shell), not on yours: an agent is often
+    installed for that user only (``npm install -g`` as it). A full path is checked as that user too. Raises
+    nothing: an error is the reason."""
+    if WINDOWS:
+        # where.exe takes a name, or folder:name for a full path; it lists npm's extensionless sh script too.
+        name = f"{os.path.dirname(program)}:{os.path.basename(program)}" if os.path.isabs(program) else program
+        cmd, cwd = [system32("where.exe"), name], Path(windows_dir())
+    else:
+        cmd, cwd = ["bash", "-c", 'command -v -- "$1"', "kw-find", program], Path("/")
+    try:
+        out, err, code, timed_out = run_as(user, cmd, timeout=FIND_SECONDS, cwd=cwd, env={})
+    except (OSError, StrayProcesses) as e:
+        return None, str(e)
+    if timed_out:
+        return None, f"looking it up as {user} took over {FIND_SECONDS} s"
+    found = [line.strip() for line in out.splitlines() if line.strip()]
+    if WINDOWS:
+        found = [f for f in found if os.path.splitext(f)[1].upper() in CLEAN_PATHEXT.split(";")]
+    if code == 0 and found:
+        return (found[0] if WINDOWS or found[0].startswith("/") else program), ""
+    said = (err or "").strip().splitlines()
+    return None, f"not found on {user}'s PATH" + (f" ({said[0][:200]})" if said and code != 1 else "")
+
+
 def stop_user_processes(user: str) -> Tuple[bool, str]:
     """Kill what the agent user still runs after its cap: (stopped, what happened). A standard user can't kill
     another user's processes, so on Windows this works only from an elevated prompt; on Linux the agent user

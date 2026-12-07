@@ -114,6 +114,40 @@ def test_every_relative_link_and_anchor_in_the_html_resolves(page):
     assert not broken, f"{page.name}: links that don't resolve: {broken}"
 
 
+def _site_files() -> dict:
+    """The deployed site, URL path -> the repo file served there, from the layout .github/website/wrangler.jsonc
+    states (website.yml gathers website/ and the guide into _site/)."""
+    config = (REPO / ".github" / "website" / "wrangler.jsonc").read_text(encoding="utf-8")
+    paths = re.findall(r"(?<![\w/.])(/[\w./-]+\.\w+)", next(line for line in config.splitlines() if "/llms.txt" in line))
+    files = {p: REPO / ("website" if p.count("/") == 1 else "") / p.lstrip("/") for p in paths}
+    assert {"/index.html", "/llms.txt", "/docs/USERGUIDE.html"} <= set(files), f"site layout not found: {paths}"
+    return {**files, "/": files["/index.html"]}
+
+
+@pytest.mark.parametrize("page", [SITE, LLMS], ids=_name)
+def test_every_link_into_the_site_resolves_on_the_site(page):
+    """A relative link on the home page, or a link to ai-pc-evals.com, must name a file the site serves (not just
+    one this repository has) and, for an HTML page, an id in it."""
+    from urllib.parse import urljoin, urlsplit
+    site = _site_files()
+    source = page.read_text(encoding="utf-8")
+    base = "https://ai-pc-evals.com/" + page.name
+    links = re.findall(r'(?:href|src)="([^"]+)"', source) if page.suffix == ".html" else []
+    links += re.findall(r"https://(?:www\.)?ai-pc-evals\.(?:com|dev)/[^\s)\"'<>]*", source)
+    broken = []
+    for link in links:
+        url = urlsplit(urljoin(base, link))
+        if url.scheme not in ("http", "https") or url.hostname not in ("ai-pc-evals.com", "www.ai-pc-evals.com",
+                                                                        "ai-pc-evals.dev", "www.ai-pc-evals.dev"):
+            continue
+        target = site.get(url.path)
+        if target is None or not target.exists():
+            broken.append(link)
+        elif url.fragment and target.suffix == ".html" and f'id="{url.fragment}"' not in target.read_text(encoding="utf-8"):
+            broken.append(link)
+    assert not broken, f"{page.name}: links the site doesn't serve: {broken}"
+
+
 def test_llms_txt_lists_the_skill_and_the_user_guide():
     text = LLMS.read_text(encoding="utf-8")
     for path in (".claude/skills/ai-pc-evals/SKILL.md", "docs/USERGUIDE.md", "CLAUDE.md"):
@@ -160,6 +194,29 @@ def test_use_case_and_time_limit_ranges_are_current(page):
     low, high = min(t["max_minutes"] for t in tasks), max(t["max_minutes"] for t in tasks)
     assert re.search(rf"\b{cases} use cases\b", text), f"{page.name} doesn't say {cases} use cases"
     assert re.search(rf"\b{low}(?: to |[–-]){high}\b", text), f"{page.name} doesn't give the time limits as {low} to {high}"
+
+
+def _suites() -> dict:
+    """{suite: (task count, its tasks' time caps added up, in minutes)}, from the task files."""
+    out = {}
+    for name in ("tasks.public.json", "verify_tasks.json"):
+        data = json.loads((REPO / "knowledgework" / name).read_text(encoding="utf-8"))
+        caps = {t["id"]: t["max_minutes"] for t in data["tasks"]}
+        out.update({s: (len(ids), sum(caps[i] for i in ids)) for s, ids in data["suites"].items()})
+    return out
+
+
+def test_the_suite_tables_in_the_readme_and_claude_md_are_current():
+    suites = _suites()
+    readme = dict(re.findall(r"^\| `(\w+)` \| (\d+) \|", (REPO / "README.md").read_text(encoding="utf-8"), re.M))
+    assert readme == {s: str(n) for s, (n, _) in suites.items()}, "README.md's suite table: task counts are stale"
+    rows = re.findall(r"^\| (\w+) \| (\d+) \| ([\d.]+ (?:h|min)) \|", (REPO / "CLAUDE.md").read_text(encoding="utf-8"),
+                      re.M)
+    assert rows, "CLAUDE.md has no time table"
+    for suite, count, cap in rows:
+        n, minutes = suites[suite]
+        want = f"{minutes} min" if minutes < 60 else f"{minutes / 60:.1f} h"
+        assert (int(count), cap) == (n, want), f"CLAUDE.md: {suite} has {n} tasks, time caps {want}"
 
 
 def _scripts(page: Path) -> str:

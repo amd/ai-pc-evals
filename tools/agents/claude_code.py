@@ -78,18 +78,24 @@ class ClaudeCode(Agent):
         trace = trace_mod.scan_stderr(trace_mod.parse("claude-code", text), stderr)
         for line in text.splitlines():
             try:
-                events.append(json.loads(line))
+                ev = json.loads(line)
             except ValueError:
                 continue
+            if isinstance(ev, dict):  # a stray number or list on its own line is not an event
+                events.append(ev)
         tool_calls, web_uses, last_text = 0, [], ""
         for ev in events:
-            if ev.get("type") != "assistant":
+            message = ev.get("message")
+            if ev.get("type") != "assistant" or not isinstance(message, dict):  # "message": null is skipped
                 continue
-            for block in ev.get("message", {}).get("content", []):
+            content = message.get("content")
+            for block in content if isinstance(content, list) else []:
+                if not isinstance(block, dict):
+                    continue
                 if block.get("type") == "tool_use":
                     tool_calls += 1
                     if block.get("name") in WEB_TOOLS:
-                        inp = block.get("input", {})
+                        inp = block.get("input") or {}
                         web_uses.append(f"{block['name']}: {inp.get('url') or inp.get('query') or ''}")
                 elif block.get("type") == "text":
                     last_text = block.get("text", "")
@@ -111,7 +117,11 @@ class ClaudeCode(Agent):
         elif final.get("is_error"):
             error = f"{final.get('subtype', 'error')}: {final.get('api_error_status') or ''}".strip(": ")
             kind = "failed"
+        # error_max_turns: Claude Code's own turn limit, a budget like the time cap (base.ended()).
+        end = "out of steps" if error and final.get("subtype") == "error_max_turns" else ""
+        last = trace_mod.last_error(trace, stderr) if error else ""
         return AgentResult(
+            exit_code=None if timed_out else code, last_error=last, end=end,
             answer=answer or "",
             wall_seconds=round(wall, 1),
             # The requested model on every result, so one run never 'mixes models' when a task times out
