@@ -1,4 +1,4 @@
-<!-- Pull requests are accepted from this repository's maintainers only; others are closed automatically. Please open an issue instead: see CONTRIBUTING.md. -->
+<!-- Thanks for contributing. For anything bigger than a small fix, please open an issue first: see CONTRIBUTING.md. -->
 
 ## What this changes
 

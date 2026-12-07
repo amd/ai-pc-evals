@@ -23,7 +23,7 @@ jobs:
   # CI would reject. The jobs a pull request must pass (every pytest leg, the Linux Layer 4 tests, the release-zip
   # smoke run, lint; fingerprint-note runs on pull requests only and is skipped here), the probe tests with the
   # answers, the pinned-source check, the dependency audit and the agent CLIs' flags. tests/test_workflows.py checks
-  # that every workflow but this one and outside-prs.yml is called here and needed by package.
+  # that every workflow but this one and the ones it lists as not checks is called here and needed by package.
   tests:
     needs: version
     uses: ./.github/workflows/tests.yml
