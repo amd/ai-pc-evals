@@ -33,9 +33,10 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 REPO = Path(__file__).resolve().parents[1]
 for _p in (REPO, REPO / "knowledgework"):
@@ -149,12 +150,12 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 
 def damaged(assets: Dict[str, Optional[str]]) -> List[str]:
-    """The assets whose digest, as GitHub reports it, is not the SHA-256 their name says."""
-    return sorted(n for n, d in assets.items() if d and d != f"sha256:{n}")
+    """The assets whose digest, as GitHub reports it, is not the SHA-256 their name says, or is missing."""
+    return sorted(n for n, d in assets.items() if d != f"sha256:{n}")
 
 
 def good_assets(assets: Optional[Dict[str, Optional[str]]]) -> List[str]:
-    """The assets a build can use: every one but the damaged."""
+    """The assets a build can use: those whose digest GitHub reports as the SHA-256 their name says."""
     bad = set(damaged(assets or {}))
     return sorted(n for n in (assets or {}) if n not in bad)
 
@@ -200,15 +201,85 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 1
 
 
+_US_PD = ("Work of the US federal government{}: public domain in the United States (17 USC 105).",
+          "https://www.copyright.gov/title17/92chap1.html#105")
+_CC_BY = "https://creativecommons.org/licenses/by/4.0/"
+_CC_BY_SA = "https://creativecommons.org/licenses/by-sa/4.0/"
+_CC0 = "https://creativecommons.org/publicdomain/zero/1.0/"
+#: Per licence string that may be mirrored (build_fixtures.LICENCES): the notice its terms ask for, and the licence's
+#: URL. "{}" takes the agency named in the licence string. Open-source files are in OPEN_SOURCE, per project.
+ATTRIBUTION: Dict[str, Tuple[str, str]] = {
+    "NASA media (not copyrighted; no logos/insignia)":
+        ("NASA media: not copyrighted in the United States. No NASA logo or insignia is included.",
+         "https://www.nasa.gov/nasa-brand-center/images-and-media/"),
+    "Open Government Licence v3.0 (HM Revenue & Customs)":
+        ("Contains public sector information licensed under the Open Government Licence v3.0. Source: HM Revenue "
+         "& Customs.", "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"),
+    "Public domain / CC0 per Wikimedia Commons file page":
+        ("Public domain or CC0, as marked on the file's Wikimedia Commons page.", _CC0),
+    "CC0 (seriesseed/equity README)": ("Series Seed documents, dedicated to the public domain under CC0 1.0.", _CC0),
+    "CC BY 4.0 (Bonterms)": ("© Bonterms, licensed under CC BY 4.0. Unmodified.", _CC_BY),
+    "CC BY 4.0 (Common Paper)": ("© Common Paper, licensed under CC BY 4.0. Unmodified.", _CC_BY),
+    "CC BY-SA 4.0 (Benlisquare, via Wikimedia Commons; used unmodified)":
+        ("© Benlisquare, via Wikimedia Commons, licensed under CC BY-SA 4.0. Unmodified.", _CC_BY_SA),
+    "CC BY-SA 4.0 (Dinkun Chen, via Wikimedia Commons; used unmodified)":
+        ("© Dinkun Chen, via Wikimedia Commons, licensed under CC BY-SA 4.0. Unmodified.", _CC_BY_SA),
+    "CC BY-SA 4.0 (FarihF10, via Wikimedia Commons; used unmodified)":
+        ("© FarihF10, via Wikimedia Commons, licensed under CC BY-SA 4.0. Unmodified.", _CC_BY_SA),
+    "CC BY-ND 4.0 (Raspberry Pi Ltd; redistributed unmodified)":
+        ("© Raspberry Pi Ltd, licensed under CC BY-ND 4.0. Unmodified.",
+         "https://creativecommons.org/licenses/by-nd/4.0/"),
+    "W3C Document License (copied unmodified, notice kept)":
+        ("© World Wide Web Consortium (W3C), under the W3C Document License. Unmodified, notice kept.",
+         "https://www.w3.org/copyright/document-license-2023/"),
+}
+#: The open-source files, per project ("owner/repo" on raw.githubusercontent.com, or the host): the licence, the
+#: holder, and the licence file's name in the project.
+OPEN_SOURCE: Dict[str, Tuple[str, str, str]] = {
+    "expressjs/express": ("MIT", "the Express authors", "LICENSE"),
+    "facebook/react": ("MIT", "Meta Platforms, Inc. and affiliates", "LICENSE"),
+    "psf/requests": ("Apache-2.0", "Kenneth Reitz and the Requests authors", "LICENSE"),
+    "microsoft/vscode": ("MIT", "Microsoft Corporation", "LICENSE.txt"),
+    "kubernetes/kubernetes": ("Apache-2.0", "the Kubernetes Authors", "LICENSE"),
+    "twbs/bootstrap": ("MIT", "The Bootstrap Authors", "LICENSE"),
+    "vuejs/core": ("MIT", "Yuxi (Evan) You and Vue contributors", "LICENSE"),
+    "scanny/python-pptx": ("MIT", "Steve Canny", "LICENSE"),
+    "www.apache.org": ("Apache-2.0", "The Apache Software Foundation", "LICENSE-2.0.txt"),
+}
+NOTICES_URL = f"https://github.com/{GITHUB_REPO}/blob/main/THIRD_PARTY_NOTICES.md"
+
+
+def attribution(entry: Dict[str, Any]) -> Tuple[str, str]:
+    """(the notice its licence asks for, the licence's URL) for a file that may be mirrored; KeyError if unknown."""
+    lic = entry["license"]
+    if lic.startswith("US federal government work, public domain (17 USC 105)"):
+        agency = lic[len("US federal government work, public domain (17 USC 105)"):].strip()
+        return _US_PD[0].format(f" {agency}" if agency else ""), _US_PD[1]
+    if lic == "Upstream open-source licence (MIT/Apache-2.0), notices kept":
+        parts = urllib.parse.urlparse(entry["url"])
+        if parts.netloc == "raw.githubusercontent.com":
+            owner, repo, ref = parts.path.strip("/").split("/")[:3]
+            spdx, holder, file = OPEN_SOURCE[f"{owner}/{repo}"]
+            link = f"https://github.com/{owner}/{repo}/blob/{ref}/{file}"
+        else:
+            spdx, holder, file = OPEN_SOURCE[parts.netloc]
+            link = "https://www.apache.org/licenses/LICENSE-2.0"
+        return f"© {holder}, licensed under {spdx}. Unmodified; the project's notice is kept.", link
+    return ATTRIBUTION[lic]
+
+
 def release_notes(entries: Sequence[Dict[str, Any]]) -> str:
-    """The release's description: what it is, and per file its source and licence (the attribution)."""
+    """The release's description: what it is, and per file its source, the notice its licence asks for and the
+    licence's URL (the attribution)."""
     lines = ["Copies of the task inputs that ai-pc-evals pins by SHA-256, for builds whose publisher has since "
              "changed or removed the file. Each asset is named by its SHA-256 and is the publisher's file, "
-             "unmodified, under the publisher's licence below. Files whose terms don't allow redistribution are "
-             "not here. See THIRD_PARTY_NOTICES.md in the repository.", "",
-             "| SHA-256 | File | Source | Licence |", "|---|---|---|---|"]
-    lines += [f"| `{e['pin']}` | {e['name']} | {e['url']} | {e['license']} |"
-              for e in sorted(entries, key=lambda e: (e["name"], e["pin"]))]
+             "unmodified, under the publisher's terms below. Files whose terms don't allow redistribution are "
+             f"not here. Using these files gives you no rights beyond their terms: see [THIRD_PARTY_NOTICES.md]"
+             f"({NOTICES_URL}).", "",
+             "| SHA-256 | File | Source | Notice | Licence |", "|---|---|---|---|---|"]
+    for e in sorted(entries, key=lambda e: (e["name"], e["pin"])):
+        notice, link = attribution(e)
+        lines.append(f"| `{e['pin']}` | {e['name']} | {e['url']} | {notice} | {link} |")
     return "\n".join(lines) + "\n"
 
 
@@ -245,7 +316,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
               "first, or take them from another PC):")
         for e, _ in absent:
             print(f"  {e['pin']}  {e['name']}  {e['url']}")
-    if args.dry_run or (not have and assets is not None):
+    if args.dry_run or not have:  # nothing to upload: never an empty release
         return 1 if absent or bad else 0
     if not shutil.which("gh"):
         print("ERROR: publishing needs the GitHub CLI, `gh`, signed in with write access to the repository.",

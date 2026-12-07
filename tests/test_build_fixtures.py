@@ -7,6 +7,7 @@ import re
 import pytest
 
 import build_fixtures as bf
+from kwengine import workspace
 
 SRC = bf.Source("query.csv", "https://example.invalid/query.csv", "public domain")
 
@@ -206,7 +207,7 @@ def downloads(cache, monkeypatch):
     asked, served = [], {}
     monkeypatch.setenv("KW_INPUTS_URL", INPUTS.rstrip("/"))  # the trailing slash is added
     monkeypatch.setattr(bf, "MIRROR", None)
-    monkeypatch.setattr(bf, "_inputs_down", False)
+    monkeypatch.setattr(workspace, "_inputs_down", False)
 
     def download(url, dest, attempts=3, timeout=300):
         asked.append(url)
@@ -284,9 +285,10 @@ def test_a_pin_that_may_not_be_redistributed_never_asks_the_inputs_release(downl
     assert bf.fetch(CLOSED).read_bytes() == b"thread" and asked == [CLOSED.url]
 
 
-def test_an_empty_kw_inputs_url_turns_the_inputs_release_off(downloads, monkeypatch):
+@pytest.mark.parametrize("off", ["", "off", " OFF "])  # Windows' `set KW_INPUTS_URL=` deletes it: "off" works there
+def test_kw_inputs_url_empty_or_off_turns_the_inputs_release_off(downloads, monkeypatch, off):
     asked, served = downloads
-    monkeypatch.setenv("KW_INPUTS_URL", "")
+    monkeypatch.setenv("KW_INPUTS_URL", off)
     monkeypatch.setitem(bf.PINS, OPEN.url, sha(b"pinned chart"))
     served[OPEN.url] = b"pinned chart"
     assert bf.fetch(OPEN).read_bytes() == b"pinned chart" and asked == [OPEN.url]

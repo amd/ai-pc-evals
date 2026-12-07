@@ -52,10 +52,9 @@ CACHE = Path.home() / ".kw-eval" / "cache"
 #: share. fetch() takes a pinned file from it before downloading, so a source that changed upstream
 #: doesn't stop a fresh PC. Fill it with --export-mirror on a PC that has built the tasks.
 MIRROR = Path(os.environ["KW_MIRROR"]).expanduser() if os.environ.get("KW_MIRROR") else None
-#: The project's mirror of the pinned files it may redistribute: one GitHub release, tagged `inputs`, with one asset
-#: per file named by its SHA-256, so it serves every version (tools/inputs_mirror.py publishes them). fetch() tries
-#: it after KW_MIRROR and before the publisher. KW_INPUTS_URL overrides it; set it empty to turn it off.
-INPUTS_URL = "https://github.com/amd/ai-pc-evals/releases/download/inputs/"
+#: fetch() then tries the project's mirror of the pinned files it may redistribute (one GitHub release, tagged
+#: `inputs`, one asset per file named by its SHA-256; tools/inputs_mirror.py publishes them), before the publisher.
+#: KW_INPUTS_URL points it elsewhere; empty or "off" turns it off (kwengine.workspace.inputs_url).
 DEFAULT_FIXTURES_ROOT = Path(
     os.environ.get("KW_FIXTURES") or Path(os.environ.get("KW_EVAL_HOME") or Path.home() / "kw-eval") / "fixtures"
 )
@@ -182,51 +181,20 @@ def verify_pin(path: Path, src: Source, pin: str) -> None:
 
 
 def inputs_url() -> str:
-    """The inputs release's download URL, ending in '/' ($KW_INPUTS_URL, else INPUTS_URL); '' when turned off."""
-    url = os.environ.get("KW_INPUTS_URL", INPUTS_URL).strip()
-    return url if not url or url.endswith("/") else url + "/"
+    """The inputs mirror's URL, ending in '/'; '' when KW_INPUTS_URL is empty or "off" (kwengine.workspace)."""
+    from kwengine.workspace import inputs_url as url
 
-
-_inputs_down = False
-
-
-def _http_status(exc: BaseException) -> Optional[int]:
-    """The HTTP status behind a failed download, if it got one."""
-    for e in (exc, exc.__cause__):
-        code = getattr(getattr(e, "response", None), "status_code", None)
-        if isinstance(code, int):
-            return code
-    return None
+    return url()
 
 
 def _from_inputs(src: Source, pin: str, cached: Path) -> bool:
-    """Put the inputs release's copy of *src* at *cached*, checked against *pin*. False when the release has none
-    (no such asset, a network error or other bytes), and fetch goes on to the publisher."""
-    global _inputs_down
-    base = inputs_url()
-    if not base or not redistributable(src) or _inputs_down:  # a mirror that failed once is not asked again
+    """Put the inputs mirror's copy of *src* at *cached*, checked against *pin*, if its licence allows a copy there.
+    False when the mirror has none (no such asset, a network error or other bytes): fetch asks the publisher."""
+    if not redistributable(src):
         return False
-    staging = CACHE / "_staging"
-    staging.mkdir(parents=True, exist_ok=True)
-    part = staging / (pin + ".inputs.part")
-    try:
-        _download(base + pin, part, attempts=1, timeout=120)
-    except Exception as exc:  # noqa: BLE001 - any failure here means: try the publisher
-        part.unlink(missing_ok=True)
-        status = _http_status(exc)
-        if status != 404:  # a missing asset is normal; a mirror that fails otherwise is said once and left alone
-            _inputs_down = True
-            print(f"the inputs mirror {base} did not answer ({status or type(exc).__name__}); "
-                  "downloading from the publishers", flush=True)
-        return False
-    if sha256_file(part) != pin:
-        part.unlink(missing_ok=True)
-        print(f"the inputs mirror's copy of {src.name} does not match its pin; downloading from the publisher",
-              flush=True)
-        return False
-    cached.parent.mkdir(parents=True, exist_ok=True)
-    part.replace(cached)
-    return True
+    from kwengine.workspace import from_inputs_mirror
+
+    return from_inputs_mirror(pin, cached, lambda url, dest: _download(url, dest, attempts=1, timeout=120))
 
 
 def fetch(src: Source) -> Path:
@@ -2690,6 +2658,12 @@ LICENCES: Dict[str, bool] = {
 def redistributable(src: Source) -> bool:
     """Whether *src*'s licence lets the project mirror its pinned file (LICENCES; an unlisted licence: no)."""
     return LICENCES.get(src.license) is True
+
+
+def redistributable_url(url: str) -> bool:
+    """Whether every source at *url* may be mirrored (the harness asks, for a task file's input)."""
+    found = [s for srcs in SOURCES.values() for s in srcs if s.url == url] + [s for s in EXTRA_SOURCES if s.url == url]
+    return bool(found) and all(redistributable(s) for s in found)
 
 
 def export_mirror(dest: Path) -> Tuple[int, List[str]]:
