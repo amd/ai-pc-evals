@@ -85,6 +85,33 @@ def test_grade_run_and_run_eval_give_the_judge_the_same_attempts_and_write_the_s
     assert grade_run.main([str(run_dir), "--agent-closed"]) == 1 and len(summarized) == 1
 
 
+def test_grade_run_allows_run_evals_time_per_task_and_says_what_to_do_when_it_runs_out(monkeypatch, tmp_path,
+                                                                                         capsys):
+    """grade_run.py gives a run the time run_eval.py does (ten minutes a task, an hour at least), and a grade that
+    runs out of it ends with one plain line, not a traceback."""
+    import subprocess
+
+    import run_eval
+
+    assert run_eval.grade_timeout is grade_run.grade_timeout
+    run_dir = tmp_path / "runs" / "perplexity-cloud" / "b1"
+    (run_dir / ".records").mkdir(parents=True)
+    (run_dir / "kw-run.json").write_text(json.dumps({"tasks": {f"t{i}": {} for i in range(9)}}), encoding="utf-8")
+    assert grade_run.grade_timeout(run_dir) == 5400 and grade_run.grade_timeout(tmp_path) == 3600
+    monkeypatch.setenv("KW_GRADED_HOME", str(tmp_path / "graded"))
+    monkeypatch.setattr(grade_run, "audit_recorded", lambda *a: {"contaminated": False, "findings": [], "notes": []})
+    given = []
+
+    def too_slow(*a, timeout, **k):
+        given.append(timeout)
+        raise subprocess.TimeoutExpired(["kwengine"], timeout)
+    monkeypatch.setattr(grade_run, "grade_with_answers", too_slow)
+    assert grade_run.main([str(run_dir), "--agent-closed"]) == 2
+    err = capsys.readouterr().err
+    assert given == [5400] and "did not finish in 5400s" in err and "run this command again" in err
+    assert "Traceback" not in err
+
+
 def test_stale_decrypted_dirs_are_removed_before_grading(tmp_path):
     import grade_run
 

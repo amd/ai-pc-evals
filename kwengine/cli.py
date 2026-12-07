@@ -18,6 +18,7 @@ from typing import List, Optional
 
 from . import workspace
 from ._support import DEFAULT_JUDGE_MODEL, JUDGE_BACKEND_ENV, JUDGE_BACKENDS
+from .extract import decode_text
 
 EPILOG = """
 Examples:
@@ -247,6 +248,18 @@ def _text(value: str) -> str:
     return value.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
+def _check_cost_source(run_dir: Path, args: argparse.Namespace) -> None:
+    """Refuse a cost of another kind than the run's other tasks have (--credits on one, --reported-cost-usd on
+    another): they don't add up to one run's cost."""
+    from .grade import _cost  # pylint: disable=import-outside-toplevel
+
+    mine = _cost({"credits": args.credits, "reported_cost_usd": args.reported_cost_usd})[1]
+    others = {_cost(r)[1] for r in workspace.recorded(run_dir) if r.get("task") != args.task_id} - {"", mine}
+    if mine and others:
+        raise ValueError(f"the run's other tasks were priced as {sorted(others)[0]}, this one as {mine}: give every "
+                         "task of one run the same kind of cost (--credits or --reported-cost-usd), or neither")
+
+
 def require_psutil() -> None:
     """Stop before any work when psutil, a requirement, is missing: grading kills a probe's process tree with it
     (and the recorder checks ffmpeg with it), and without it a probe that hangs would be left running."""
@@ -309,8 +322,10 @@ def run(args: argparse.Namespace) -> None:
             print(f"[OUTPUT] {out.resolve()}")
             return
         if action == "record":
-            answer = Path(args.answer_file).read_text(encoding="utf-8")
+            # A UTF-8 BOM or UTF-16 (PowerShell 5.1's default) is decoded, not kept or refused; newlines as before.
+            answer = decode_text(Path(args.answer_file).read_bytes()).replace("\r\n", "\n").replace("\r", "\n")
             run = workspace.read_run(Path(args.run_dir))
+            _check_cost_source(Path(args.run_dir), args)
             # A missed click on the app's copy button leaves the pasted prompt on the clipboard: never the answer,
             # with --force or without.
             prompt = (run["tasks"].get(args.task_id) or {}).get("prompt") or ""
