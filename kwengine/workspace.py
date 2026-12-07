@@ -27,11 +27,12 @@ import shutil
 import time
 import urllib.parse
 import urllib.request
+import uuid
 import zipfile
 import zlib
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ._support import Scrubber, revision
 from .plants import PLANTS
@@ -115,25 +116,72 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+#: The time written into a normalized download in place of the one its publisher stamps on each copy: the day
+#: the normalized files were pinned.
+NORMALIZED_STAMP = datetime(2026, 12, 7, tzinfo=timezone.utc)
+
+
+def _usgs_geojson(url: str, data: bytes) -> bytes:
+    """USGS writes the time of each export into it (``metadata.generated``, ms since the epoch)."""
+    del url
+    stamp = str(int(NORMALIZED_STAMP.timestamp() * 1000)).encode()
+    return re.sub(rb'^(\{"type":"FeatureCollection","metadata":\{"generated":)\d+',
+                  lambda m: m.group(1) + stamp, data, count=1)
+
+
+def _opm_calendar(url: str, data: bytes) -> bytes:
+    """OPM writes the time of each download (DTSTAMP) and a fresh random UID into every event: the stamp is fixed,
+    and each UID is derived from its event's other lines and place in the calendar."""
+    stamp = NORMALIZED_STAMP.strftime("%Y%m%dT%H%M%SZ").encode()
+    events = iter(range(1 << 30))
+
+    def event(m: "re.Match[bytes]") -> bytes:
+        block = m.group(0)
+        rest = re.sub(rb"(?m)^(?:DTSTAMP|UID):[^\r\n]*\r?\n", b"", block)
+        name = f"{url}#{next(events)}:{hashlib.sha256(rest).hexdigest()}"
+        block = re.sub(rb"(?m)^DTSTAMP:[^\r\n]*", lambda _: b"DTSTAMP:" + stamp, block)
+        return re.sub(rb"(?m)^UID:[^\r\n]*", lambda _: b"UID:" + str(uuid.uuid5(uuid.NAMESPACE_URL, name)).encode(),
+                      block)
+
+    return re.sub(rb"(?s)BEGIN:VEVENT\r?\n.*?END:VEVENT", event, data)
+
+
 ALFRED_CSV = "https://alfred.stlouisfed.org/graph/alfredgraph.csv?"
 
 
-def normalize_download(url: str, path: Path) -> None:
-    """Make a download the file its pin names, where the publisher's file differs only in a label.
-
-    FRED's archive (ALFRED) serves a fixed vintage of a series, but heads its column ``<ID>_<YYYYMMDD>``; FRED
+def _alfred_csv(url: str, data: bytes) -> bytes:
+    """FRED's archive (ALFRED) serves a fixed vintage of a series, but heads its column ``<ID>_<YYYYMMDD>``; FRED
     itself heads it ``<ID>``. The column is renamed back, so the file is the one FRED served that day."""
-    if not url.startswith(ALFRED_CSV):
-        return
     query = urllib.parse.parse_qs(url[len(ALFRED_CSV):])
     series, vintage = query.get("id", [""])[0], query.get("vintage_date", [""])[0]
     if not series or not vintage:
-        return
-    data = path.read_bytes()
+        return data
     header, newline, rows = data.partition(b"\n")
     label = f",{series}_{vintage.replace('-', '')}".encode()
-    if header.rstrip(b"\r").endswith(label):
-        path.write_bytes(header.replace(label, f",{series}".encode()) + newline + rows)
+    if not header.rstrip(b"\r").endswith(label):
+        return data
+    return header.replace(label, f",{series}".encode()) + newline + rows
+
+
+#: URL prefix -> what makes the publisher's download the file its pin names: the same bytes on every download, or
+#: the bytes the publisher served when it was pinned. A source's pin is the SHA-256 of the normalized bytes, so every
+#: download (the builder's, the harness's, tools/check_sources.py's) goes through it.
+NORMALIZERS: Dict[str, Callable[[str, bytes], bytes]] = {
+    "https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&": _usgs_geojson,
+    "https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/holidays.ics": _opm_calendar,
+    ALFRED_CSV: _alfred_csv,
+}
+
+
+def normalize_download(url: str, path: Path) -> None:
+    """Rewrite *path*, downloaded from *url*, as the file its pin names (``NORMALIZERS``); other files are left be."""
+    fix = next((f for prefix, f in NORMALIZERS.items() if url.startswith(prefix)), None)
+    if fix is None:
+        return
+    data = path.read_bytes()
+    fixed = fix(url, data)
+    if fixed != data:
+        path.write_bytes(fixed)
 
 
 def _download(url: str, dest: Path) -> None:

@@ -83,11 +83,8 @@ def test_every_pinned_url_maps_to_a_task_and_a_file_name():
     assert all(s["tasks"] and s["name"] for s in index), [s["url"] for s in index if not s["tasks"]]
 
 
-def test_the_volatile_sources_are_kw14s_usgs_geojson_and_opm_calendar():
-    assert len(bf.VOLATILE) == 2 and bf.VOLATILE <= set(bf.KNOWN_CHANGED) <= set(bf.PINS)
-    assert any("format=geojson" in u for u in bf.VOLATILE) and any(u.endswith("holidays.ics") for u in bf.VOLATILE)
-    index = {s["url"]: s for s in cs.source_index()}
-    assert all(index[u]["tasks"] == ["kw-14-downloads-folder"] for u in bf.VOLATILE)
+def test_the_volatile_sources_are_acknowledged_and_pinned():
+    assert bf.VOLATILE <= set(bf.KNOWN_CHANGED) <= set(bf.PINS)
 
 
 def test_extra_sources_and_shared_sources_map_to_every_task(sources):
