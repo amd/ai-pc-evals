@@ -114,6 +114,40 @@ def test_every_relative_link_and_anchor_in_the_html_resolves(page):
     assert not broken, f"{page.name}: links that don't resolve: {broken}"
 
 
+def _site_files() -> dict:
+    """The deployed site, URL path -> the repo file served there, from the layout .github/website/wrangler.jsonc
+    states (website.yml gathers website/ and the guide into _site/)."""
+    config = (REPO / ".github" / "website" / "wrangler.jsonc").read_text(encoding="utf-8")
+    paths = re.findall(r"(?<![\w/.])(/[\w./-]+\.\w+)", next(line for line in config.splitlines() if "/llms.txt" in line))
+    files = {p: REPO / ("website" if p.count("/") == 1 else "") / p.lstrip("/") for p in paths}
+    assert {"/index.html", "/llms.txt", "/docs/USERGUIDE.html"} <= set(files), f"site layout not found: {paths}"
+    return {**files, "/": files["/index.html"]}
+
+
+@pytest.mark.parametrize("page", [SITE, LLMS], ids=_name)
+def test_every_link_into_the_site_resolves_on_the_site(page):
+    """A relative link on the home page, or a link to ai-pc-evals.com, must name a file the site serves (not just
+    one this repository has) and, for an HTML page, an id in it."""
+    from urllib.parse import urljoin, urlsplit
+    site = _site_files()
+    source = page.read_text(encoding="utf-8")
+    base = "https://ai-pc-evals.com/" + page.name
+    links = re.findall(r'(?:href|src)="([^"]+)"', source) if page.suffix == ".html" else []
+    links += re.findall(r"https://(?:www\.)?ai-pc-evals\.(?:com|dev)/[^\s)\"'<>]*", source)
+    broken = []
+    for link in links:
+        url = urlsplit(urljoin(base, link))
+        if url.scheme not in ("http", "https") or url.hostname not in ("ai-pc-evals.com", "www.ai-pc-evals.com",
+                                                                        "ai-pc-evals.dev", "www.ai-pc-evals.dev"):
+            continue
+        target = site.get(url.path)
+        if target is None or not target.exists():
+            broken.append(link)
+        elif url.fragment and target.suffix == ".html" and f'id="{url.fragment}"' not in target.read_text(encoding="utf-8"):
+            broken.append(link)
+    assert not broken, f"{page.name}: links the site doesn't serve: {broken}"
+
+
 def test_llms_txt_lists_the_skill_and_the_user_guide():
     text = LLMS.read_text(encoding="utf-8")
     for path in (".claude/skills/ai-pc-evals/SKILL.md", "docs/USERGUIDE.md", "CLAUDE.md"):
