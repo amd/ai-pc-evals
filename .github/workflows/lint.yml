@@ -63,6 +63,25 @@ jobs:
           }
           if ($failed) { exit 1 }
 
+  # Every pinned input that may be redistributed has its copy on the `inputs` release, so a new pin can't merge
+  # before its bytes are mirrored (tools/inputs_mirror.py, docs/TASKS.md). Until a maintainer first publishes the
+  # release it doesn't exist, and this job only warns (as it does when GitHub's API doesn't answer); from then
+  # on a missing file fails it.
+  inputs-mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Every redistributable pinned input is on the inputs release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}  # read-only (contents: read); avoids the anonymous API limit
+        run: python tools/inputs_mirror.py check --allow-no-release
+
   # A pull request that changes a fingerprinted file (tools/evalversion.py) must say so in the CHANGELOG: results
   # graded before it are not directly comparable.
   fingerprint-note:
