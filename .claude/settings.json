@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR/tools/guard_answers.py\""
+            "command": "py=\"$(command -v python || command -v python3)\" || { echo 'guard_answers.py: Python is required (python or python3 on PATH); the call is blocked' >&2; exit 2; }; \"$py\" \"$CLAUDE_PROJECT_DIR/tools/guard_answers.py\""
           }
         ]
       }

@@ -54,6 +54,7 @@ def test_the_public_answers_are_shipped_and_tests_are_not():
                  "answers/keys/kw-01-multihop-research.json"]
     assert package.shipped(published) == published
     assert package.shipped(["tests/test_keys.py", ".github/workflows/tests.yml"]) == []
+    assert package.shipped(["CONTRIBUTING.md", "REVIEW.md"]) == ["CONTRIBUTING.md"]  # README and the docs link it
 
 
 def test_the_operators_skill_ships_with_every_file_in_it(tmp_path, monkeypatch):

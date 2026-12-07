@@ -68,6 +68,18 @@ def test_links_into_answers_count_once_the_answers_are_published(tmp_path):
     assert "answers/keys/x.json: no such file" in cdl.broken(repo)[0]
 
 
+def test_an_unzipped_release_outside_git_is_walked(tmp_path):
+    # An unzipped release has no .git: every .md file in it is read, a venv's are not.
+    root = tmp_path / "ai-pc-evals-9.9.9"
+    for rel, text in {"README.md": "[contributing](CONTRIBUTING.md)\n", "docs/GUIDE.md": "[top](../README.md)\n",
+                      ".venv/Lib/site-packages/pkg/README.md": "[gone](nowhere.md)\n"}.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    assert sorted(d.relative_to(root).as_posix() for d in cdl.tracked_docs(root)) == ["README.md", "docs/GUIDE.md"]
+    assert cdl.broken(root) == ["README.md:1: CONTRIBUTING.md: no such file"]
+    assert cdl.main([str(root)]) == 1
+
+
 @pytest.mark.parametrize("heading, slug", [
     ("The quick way: one entry in `agents.json`", "the-quick-way-one-entry-in-agentsjson"),
     ("What `run_eval.py` writes", "what-run_evalpy-writes"),
