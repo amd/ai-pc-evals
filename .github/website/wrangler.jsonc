@@ -1,0 +1,17 @@
+// Cloudflare Workers config for https://ai-pc-evals.com (.github/workflows/website.yml deploys it).
+// The site is the files of website/ plus the user guide, gathered into _site/ at the repository root:
+//   /index.html, /llms.txt, /docs/USERGUIDE.html, /docs/USERGUIDE.pdf
+// The home page links the guide as ../docs/USERGUIDE.html, which a browser resolves to /docs/ at the site root.
+{
+  "name": "ai-pc-evals",
+  "main": "redirect.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "assets": { "directory": "../../_site", "binding": "ASSETS", "run_worker_first": true },
+  "routes": [
+    { "pattern": "ai-pc-evals.com", "custom_domain": true },
+    { "pattern": "www.ai-pc-evals.com", "custom_domain": true },
+    { "pattern": "ai-pc-evals.dev", "custom_domain": true },
+    { "pattern": "www.ai-pc-evals.dev", "custom_domain": true }
+  ]
+}

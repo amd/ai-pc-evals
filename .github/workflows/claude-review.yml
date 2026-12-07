@@ -4,8 +4,8 @@ name: claude review
 # a re-review that posts only new real problems and is otherwise silent. The policy (severity, nit cap, length caps)
 # is REVIEW.md, read from the base branch so a pull request can't rewrite the rules it is reviewed by.
 #
-# What keeps the answers out of reach: pull_request, never pull_request_target (outside pull requests are closed
-# anyway, outside-prs.yml); no answers environment and no passphrase; a checkout without secrets/ and a diff that
+# What keeps the answers out of reach: pull_request, never pull_request_target, and only owners, members and
+# collaborators trigger it, so a fork's pull request gets no secrets and no review; no answers environment and no passphrase; a checkout without secrets/ and a diff that
 # leaves it out; Claude gets Read, Grep and Glob only, so it runs nothing. The workflow, not Claude, posts the comment,
 # so a run that wrote nothing can't pass as a clean review.
 #
