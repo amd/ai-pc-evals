@@ -2,7 +2,7 @@
 
 Thanks for your interest in AI PC evals.
 
-**We welcome issues, not pull requests.** To keep this repository light to maintain, only its maintainers change the code. Pull requests from outside contributors are closed automatically, whatever their quality, so please don't spend time on one. Open an issue instead: bug reports, task ideas, agent adapter requests and documentation problems are all appreciated, and the maintainers act on them. You're also free to fork the project under its MIT license.
+**We welcome issues and pull requests.** Bug reports, task ideas, agent adapter requests and documentation problems are all appreciated. For anything bigger than a small fix, open an issue first so we can agree on the approach before you spend time on it. The maintainers review every pull request. Changes to tasks, answers or grading change what every result means, so the maintainers decide on those and may take a change over ([Changes to ground truth](#changes-to-ground-truth)). You're also free to fork the project under its MIT license.
 
 By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). To report a security vulnerability, follow [SECURITY.md](SECURITY.md) instead of opening an issue.
 
@@ -48,11 +48,13 @@ Every change goes through a pull request against `main`. Nobody pushes to `main`
 - **tests**: `pytest`; on Ubuntu also the separate-user (Layer 4) tests for real, with a second user and sudo; and a smoke test (`tools/smoke.py`) that builds the release zip, installs it in a clean folder and runs `kw-00-smoke` end to end with a stub agent and `--no-grade`.
 - **lint**: `ruff`, `shellcheck`, `actionlint` on the workflows (with shellcheck on their scripts), that every JSON file parses, that PowerShell scripts parse, that scripts have the right line endings, and, on pull requests, that a change to a fingerprinted file comes with a CHANGELOG line saying so (`tools/check_fingerprint_note.py`). pytest also holds the CHANGELOG to its word budget (CLAUDE.md, "Release notes").
 
-A third workflow, **agent CLIs**, runs weekly and on pull requests that change `tools/agents/` (not a required check): it installs the latest OpenCode, Pi, OpenClaw and Hermes, and AMD GAIA 0.25.4, and checks every flag `agents.json` passes them (`tools/check_agent_flags.py`). The weekly run opens one issue when a flag is gone. A fourth, **dependency audit**, checks the pinned packages for known vulnerabilities weekly and on pull requests that change the requirements (not a required check either).
+A third workflow, **agent CLIs**, runs weekly and on pull requests that change `tools/agents/` (not a required check): it installs the latest OpenCode, Pi, OpenClaw and Hermes, and AMD GAIA 0.25.4, and checks every flag `agents.json` passes them (`tools/check_agent_flags.py`). The weekly run opens one issue when a flag is gone. A fourth, **dependency audit**, checks the pinned packages for known vulnerabilities weekly and on pull requests that change the requirements (not a required check either). A fifth, **dependency review**, fails a pull request that adds or bumps a dependency with a known high-severity vulnerability or a licence outside a permissive list (`dependency-review.yml`). `.github/CODEOWNERS` requests a maintainer's review automatically; the ruleset doesn't require it.
 
 Two more need the answers passphrase, from the GitHub environment `answers` (which only `main` and `v*` tags can use), so they never run on pull requests: **probe tests** (`probes.yml`) runs the tests that skip without the answers on every push to `main` and weekly, printing test ids and outcomes only; **sources** (`sources.yml`) checks every pinned web source against its pin weekly, measures which answer keys a change would alter, and opens one issue when a source changed or is unreachable ([docs/TASKS.md](docs/TASKS.md#when-a-source-changes-upstream-the-weekly-check)).
 
-A pull request merges once both are green and a maintainer has reviewed it. A release tag runs every one of these workflows again on the tagged commit (`release.yml`; `tests/test_workflows.py` checks none is left out) and publishes only if they all pass.
+Claude also reviews each maintainer's pull request (**claude review**, not a required check): a full review when it is opened, then on each push only new problems, or nothing. [REVIEW.md](REVIEW.md) sets what it flags and how long it may be.
+
+A pull request merges once both are green and a maintainer has reviewed it. A release tag runs every one of these workflows again on the tagged commit (`release.yml`; `tests/test_workflows.py` checks none is left out) and publishes only if they all pass. Dependency review is the exception: it needs a pull request's diff.
 
 ## Changes to ground truth
 
