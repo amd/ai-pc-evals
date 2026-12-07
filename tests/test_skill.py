@@ -339,3 +339,13 @@ def test_the_console_lines_the_skill_quotes_are_the_ones_run_eval_prints(monkeyp
     assert "result: not graded" in text and run_eval.kv("result", "x").strip().startswith("result: ")
     # --grade-only's line for a task it can't rebuild: "not graded: <task>: inputs could not be rebuilt: <why>"
     assert f"`{run_eval.kv('not graded', '<task>: ' + run_eval.NOT_REBUILT, indent='')}: ...`" in text
+
+
+def test_the_setup_checklist_starts_by_checking_the_requirements():
+    text = SKILL.read_text(encoding="utf-8")
+    checklist = text[text.index("## Setup checklist"):]
+    assert checklist.index("0. **Check the PC meets the requirements") < checklist.index("1. **Download the latest release")
+    step0 = checklist[:checklist.index("1. **Download the latest release")]
+    for check in ("python --version", "git --version", "claude --version", "disk_usage", "psutil.virtual_memory",
+                  "Ryzen AI Max (Strix Halo)", "128 GB"):
+        assert check in step0, f"the skill's requirements check no longer covers {check!r}"

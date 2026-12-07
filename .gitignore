@@ -42,6 +42,7 @@ build/
 
 # Downloaded or generated documents
 *.pdf
+!docs/USERGUIDE.pdf
 *.xlsx
 *.docx
 *.pptx
@@ -72,3 +73,6 @@ Thumbs.db
 
 # The assistant suite's documents are committed task inputs, whatever their type.
 !knowledgework/assistant/corpus/**
+
+# The website as it is uploaded (.github/workflows/website.yml)
+_site/
