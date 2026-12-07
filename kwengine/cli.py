@@ -191,8 +191,8 @@ def build_parser(prog: str = "kwengine") -> argparse.ArgumentParser:
         "--judge-backend",
         choices=JUDGE_BACKENDS,
         default=None,
-        help=f"How the judge is called: claude-code (`claude -p`, signed in) or api (the Anthropic Messages API "
-        f"on ANTHROPIC_API_KEY). Default: ${JUDGE_BACKEND_ENV}, else claude-code (api when the claude CLI is "
+        help=f"How the judge is called: claude-code (`claude -p`, signed in), api (the Anthropic Messages API "
+        f"on ANTHROPIC_API_KEY) or openai (an OpenAI-compatible API; needs --judge-model). Default: ${JUDGE_BACKEND_ENV}, else claude-code (api when the claude CLI is "
         "missing and a key is set)",
     )
     grade.add_argument(
