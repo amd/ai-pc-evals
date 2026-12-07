@@ -295,14 +295,15 @@ def revision() -> Optional[str]:
 
 
 def run_cost(card: Mapping[str, Any]) -> Dict[str, Any]:
-    """The run's cost from its tasks' own figures, which must share one source."""
+    """The run's cost from its tasks' own figures. Unknown (``usd`` None) when a task has none, or when the tasks
+    were priced from different sources (credits on one, a reported cost on another): those don't add up."""
     tasks = card["tasks"]
     sources = {t.get("cost_source") or "" for t in tasks}
     tokens = sum(t["input_tokens"] + t["output_tokens"] for t in tasks)
     if not tasks or "" in sources:
         return {"source": "", "usd": None, "tokens": tokens}
     if len(sources) > 1:
-        raise ValueError(f"one run's tasks were priced from {sorted(sources)}")
+        return {"source": "mixed: " + ", ".join(sorted(sources)), "usd": None, "tokens": tokens}
     return {
         "source": sources.pop(),
         "usd": round(sum(t["cost_usd"] for t in tasks), 6),
