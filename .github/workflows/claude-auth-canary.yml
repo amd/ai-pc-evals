@@ -1,0 +1,104 @@
+name: claude auth canary
+
+# A monthly one-turn call with the key claude-review.yml uses. An expired or revoked key, or an exhausted spend cap,
+# otherwise shows up only as reviews that quietly stop appearing. The scheduled run opens an issue when the call
+# fails (or comments on the one still open) and closes it once a call works again. A manual run checks only, so it
+# can also prove a new model id resolves on the pinned action before claude-review.yml switches to it.
+# No checkout: nothing from the repository reaches Claude. Without the ANTHROPIC_API_KEY secret it says so and stops.
+on:
+  schedule:
+    - cron: "17 7 1 * *"  # the 1st of each month, 07:17 UTC
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model id to call"
+        default: "claude-opus-5-5"
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+      MODEL: ${{ inputs.model || 'claude-opus-5-5' }}
+    outputs:
+      skipped: ${{ steps.key.outputs.skipped }}
+    steps:
+      - name: Stop when there is no API key
+        id: key
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::notice::No ANTHROPIC_API_KEY secret: nothing to check."
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Call Claude
+        id: claude
+        if: env.HAS_KEY == 'true'
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        continue-on-error: true  # the next step decides, from the log
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}
+          allowed_bots: "*"  # a scheduled run's actor can be a bot; the prompt is fixed and nothing is checked out
+          prompt: "Reply with exactly the word: ok"
+          claude_args: |
+            --model ${{ env.MODEL }}
+            --max-turns 1
+            --allowedTools Read
+      - name: Check that the model answered
+        if: env.HAS_KEY == 'true'
+        env:
+          EXEC_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          set -euo pipefail
+          if [ -z "$EXEC_FILE" ] || [ ! -f "$EXEC_FILE" ]; then
+            echo "::error::No log from the Claude action: it never reached the API. See the Call Claude step."
+            exit 1
+          fi
+          result=$(jq -s -c '[.. | objects | select(.type == "result")] | last // empty' "$EXEC_FILE")
+          text=$(printf '%s' "$result" | jq -r '.result // .error // ""' | tr -d '\r' | cut -c1-300)
+          if [ -z "$result" ] || [ "$(printf '%s' "$result" | jq -r '.is_error // false')" = "true" ]; then
+            echo "::error::The call failed: ${text:-no result}. An auth error means a new key; a quota or spend-cap error means raising the cap."
+            exit 1
+          fi
+          case ",$(printf '%s' "$result" | jq -r '(.modelUsage // {}) | keys | join(",")')," in
+            *"$MODEL"*) ;;
+            *) echo "::error::asked for $MODEL, but another model answered"; exit 1 ;;
+          esac
+          echo "The key works and $MODEL answered: $text"
+
+  # The scheduled run only: a manual run is a check, and its failure is the answer, not an incident.
+  report:
+    needs: canary
+    if: ${{ always() && github.event_name == 'schedule' && needs.canary.outputs.skipped != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.canary.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          export KW_TITLE="Claude reviews are off: the API key check failed"
+          existing=$(gh issue list --state open --search "\"$KW_TITLE\" in:title" --json number,title \
+            --jq 'map(select(.title == env.KW_TITLE)) | .[0].number // empty')
+          if [ "$RESULT" = "success" ]; then
+            if [ -n "$existing" ]; then
+              gh issue close "$existing" --comment "The key works again: $RUN_URL"
+            fi
+            exit 0
+          fi
+          body="The monthly check of the ANTHROPIC_API_KEY secret failed, so pull requests get no Claude review. The run's error line says which: an auth error needs a new key (\`gh secret set ANTHROPIC_API_KEY\`); a quota or spend-cap error needs the cap raised. $RUN_URL"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$KW_TITLE" --body "$body"
+          fi
