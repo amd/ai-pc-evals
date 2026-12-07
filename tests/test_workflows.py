@@ -15,6 +15,8 @@ WORKFLOWS = REPO / ".github" / "workflows"
 NOT_CHECKS = {
     "release.yml": "the release itself",
     "dependency-review.yml": "reviews a pull request's dependency diff; a tag has none",
+    "claude-review.yml": "Claude's review of a pull request: advice, not a gate",
+    "claude-auth-canary.yml": "checks the reviewer's API key monthly; checks no code",
     "doc-audit.yml": "weekly Claude audit of the docs; files issues, gates nothing",
     "security-audit.yml": "weekly semgrep and Claude review; reports to code scanning, gates nothing",
     "website.yml": "publishes the website after a release, or by hand; gates nothing",
@@ -83,6 +85,24 @@ def test_the_issue_filing_jobs_only_run_on_the_weekly_or_manual_run():
                 cond = re.search(r"^    if:\s*(.+)$", block, re.M)
                 assert cond and "github.event_name == 'schedule'" in cond.group(1), f"{path.name}:{job}"
                 assert "'push'" not in cond.group(1)
+
+
+def test_claude_jobs_never_reach_the_answers():
+    """A job that runs Claude reads text a pull request wrote: it gets neither the answers environment nor the
+    passphrase, runs on no tag and isn't callable from release.yml, and never on pull_request_target (which runs
+    with the base repository's secrets for anyone's pull request)."""
+    found = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
+        if "anthropics/claude-code-action" not in text and not re.search(r"^\s+(run:.*\s)?claude\s+-p\b", text, re.M):
+            continue
+        found.append(path.name)
+        assert not re.search(r"^\s+environment:\s*answers\s*$", text, re.M), path.name
+        assert "KW_ANSWERS_PASSPHRASE" not in text, path.name
+        assert "secrets: inherit" not in text, path.name
+        assert not re.search(r"^  (workflow_call|pull_request_target|push):", text, re.M), path.name
+        assert path.name in NOT_CHECKS, f"{path.name}: release.yml must not call a Claude workflow"
+    assert {"claude-review.yml", "claude-auth-canary.yml"} <= set(found)
 
 
 def test_the_claude_audits_never_reach_the_answers():

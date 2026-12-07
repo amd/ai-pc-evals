@@ -52,6 +52,8 @@ A third workflow, **agent CLIs**, runs weekly and on pull requests that change `
 
 Two more need the answers passphrase, from the GitHub environment `answers` (which only `main` and `v*` tags can use), so they never run on pull requests: **probe tests** (`probes.yml`) runs the tests that skip without the answers on every push to `main` and weekly, printing test ids and outcomes only; **sources** (`sources.yml`) checks every pinned web source against its pin weekly, measures which answer keys a change would alter, and opens one issue when a source changed or is unreachable ([docs/TASKS.md](docs/TASKS.md#when-a-source-changes-upstream-the-weekly-check)).
 
+Claude also reviews each maintainer's pull request (**claude review**, not a required check): a full review when it is opened, then on each push only new problems, or nothing. [REVIEW.md](REVIEW.md) sets what it flags and how long it may be.
+
 A pull request merges once both are green and a maintainer has reviewed it. A release tag runs every one of these workflows again on the tagged commit (`release.yml`; `tests/test_workflows.py` checks none is left out) and publishes only if they all pass. Dependency review is the exception: it needs a pull request's diff.
 
 ## Changes to ground truth
