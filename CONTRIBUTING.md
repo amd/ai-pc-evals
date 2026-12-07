@@ -2,7 +2,7 @@
 
 Thanks for your interest in AI PC evals.
 
-**We welcome issues, not pull requests.** To keep this repository light to maintain, only its maintainers change the code. Pull requests from outside contributors are closed automatically, whatever their quality, so please don't spend time on one. Open an issue instead: bug reports, task ideas, agent adapter requests and documentation problems are all appreciated, and the maintainers act on them. You're also free to fork the project under its MIT license.
+**We welcome issues and pull requests.** Bug reports, task ideas, agent adapter requests and documentation problems are all appreciated. For anything bigger than a small fix, open an issue first so we can agree on the approach before you spend time on it. The maintainers review every pull request. Changes to tasks, answers or grading change what every result means, so the maintainers decide on those and may take a change over ([Changes to ground truth](#changes-to-ground-truth)). You're also free to fork the project under its MIT license.
 
 By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). To report a security vulnerability, follow [SECURITY.md](SECURITY.md) instead of opening an issue.
 
