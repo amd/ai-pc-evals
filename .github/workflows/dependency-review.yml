@@ -1,0 +1,38 @@
+name: dependency review
+
+# A pull request that adds or bumps a dependency with a known high-severity vulnerability, or under a licence
+# outside the permissive list below, fails here (CONTRIBUTING.md: no GPL or AGPL in anything the evals run). It
+# reads only the pull request's dependency diff from GitHub's dependency graph: it installs and runs nothing.
+# On pull requests only, so release.yml doesn't call it (a tag has no diff to review); audit.yml checks the
+# pinned packages for vulnerabilities on every release.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # The action reports only "Forbidden" when the repository's dependency graph is off: say what to do instead.
+      - name: Check that the dependency graph is on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" --silent; then
+            echo "::error::The dependency graph is off for this repository, so dependencies can't be reviewed. An admin turns it on in Settings > Advanced Security > Dependency graph."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          # An allow list: deny-licenses is deprecated upstream, and a list of what is welcome also catches a
+          # copyleft licence nobody thought to deny.
+          allow-licenses: >-
+            MIT, MIT-0, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, ISC, PSF-2.0, Python-2.0, MPL-2.0,
+            Unlicense, CC0-1.0, Zlib, HPND
