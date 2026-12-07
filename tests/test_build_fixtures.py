@@ -206,6 +206,7 @@ def downloads(cache, monkeypatch):
     asked, served = [], {}
     monkeypatch.setenv("KW_INPUTS_URL", INPUTS.rstrip("/"))  # the trailing slash is added
     monkeypatch.setattr(bf, "MIRROR", None)
+    monkeypatch.setattr(bf, "_inputs_down", False)
 
     def download(url, dest, attempts=3, timeout=300):
         asked.append(url)
@@ -250,6 +251,20 @@ def test_fetch_falls_through_to_the_publisher(downloads, monkeypatch, mirror_has
     served[OPEN.url] = b"pinned chart"
     assert bf.fetch(OPEN).read_bytes() == b"pinned chart"
     assert asked == [INPUTS + pin, OPEN.url]
+
+
+def test_a_mirror_that_fails_is_asked_once(downloads, monkeypatch, capsys):
+    """A firewall that drops github.com must not cost a timeout per file: after one failure, only publishers."""
+    asked, served = downloads
+    other = bf.Source("other.png", "https://example.invalid/other.png", OPEN.license)
+    for src in (OPEN, other):
+        monkeypatch.setitem(bf.PINS, src.url, sha(src.url.encode()))
+        served[INPUTS + sha(src.url.encode())] = TimeoutError("timed out")
+        served[src.url] = src.url.encode()
+    bf.fetch(OPEN)
+    bf.fetch(other)
+    assert asked == [INPUTS + bf.PINS[OPEN.url], OPEN.url, other.url]
+    assert capsys.readouterr().out.count("did not answer") == 1
 
 
 def test_the_team_mirror_comes_before_the_inputs_release(downloads, tmp_path, monkeypatch):

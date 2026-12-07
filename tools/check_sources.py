@@ -569,7 +569,7 @@ def _mirrored() -> List[str]:
     import inputs_mirror
 
     try:
-        return list(inputs_mirror.release_assets() or {})
+        return inputs_mirror.good_assets(inputs_mirror.release_assets())  # an asset with other bytes doesn't count
     except Exception as e:  # noqa: BLE001 - without the list, every change is reported as needing action
         say(f"could not read the inputs release ({type(e).__name__}): every changed source is reported as needing "
             "action")

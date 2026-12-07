@@ -15,7 +15,8 @@ don't allow redistribution are never put there: they always come from their publ
 ``list`` counts the pinned files that may be mirrored and those that may not, with their size in this PC's cache.
 
 ``check`` asks GitHub's API which assets the release has, and exits 1 naming every mirrorable pinned file it lacks,
-or when the release doesn't exist (``--allow-no-release``: a warning instead, for CI before the first publish).
+or when the release doesn't exist (``--allow-no-release``: a warning instead, for CI before the first publish, and
+when GitHub's API doesn't answer). An asset whose digest isn't the SHA-256 its name says counts as missing.
 Set GITHUB_TOKEN to avoid the API's limit for anonymous calls.
 
 ``publish`` (a maintainer, by hand, signed in to `gh` with write access) uploads every missing mirrorable file from
@@ -147,18 +148,33 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def damaged(assets: Dict[str, Optional[str]]) -> List[str]:
+    """The assets whose digest, as GitHub reports it, is not the SHA-256 their name says."""
+    return sorted(n for n, d in assets.items() if d and d != f"sha256:{n}")
+
+
+def good_assets(assets: Optional[Dict[str, Optional[str]]]) -> List[str]:
+    """The assets a build can use: every one but the damaged."""
+    bad = set(damaged(assets or {}))
+    return sorted(n for n in (assets or {}) if n not in bad)
+
+
 def missing_assets(assets: Dict[str, Optional[str]], mirror: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The mirrorable files the release lacks, or holds with another digest than the name says."""
-    out = []
-    for pin, e in sorted(mirror.items(), key=lambda kv: kv[1]["name"]):
-        digest = assets.get(pin, "absent")
-        if digest == "absent" or (digest and digest != f"sha256:{pin}"):
-            out.append(e)
-    return out
+    """The mirrorable files the release lacks, or holds with other bytes than the name says."""
+    good = set(good_assets(assets))
+    return [e for pin, e in sorted(mirror.items(), key=lambda kv: kv[1]["name"]) if pin not in good]
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    assets = release_assets(args.repo)
+    try:
+        assets = release_assets(args.repo)
+    except (OSError, ValueError) as e:  # GitHub's API didn't answer: not the change's fault
+        msg = f"could not read the `{TAG}` release from GitHub's API ({e})"
+        if args.allow_no_release:
+            print(f"::warning::{msg}" if os.environ.get("GITHUB_ACTIONS") else f"WARNING: {msg}")
+            return 0
+        print(f"ERROR: {msg}", file=sys.stderr)
+        return 1
     if assets is None:
         msg = (f"The release `{TAG}` doesn't exist on {args.repo} yet, so no pinned input is mirrored. A maintainer "
                "creates it with `python tools/inputs_mirror.py publish` (docs/TASKS.md, 'The inputs mirror').")
@@ -178,6 +194,9 @@ def cmd_check(args: argparse.Namespace) -> int:
         print(f"  {e['pin']}  {e['name']}  {e['url']}", file=sys.stderr)
     print("A maintainer publishes them with `python tools/inputs_mirror.py publish` on a PC that has built the tasks "
           "(docs/TASKS.md, 'The inputs mirror').", file=sys.stderr)
+    if damaged(assets):
+        print(f"Delete the ones with other bytes first: gh release delete-asset {TAG} <SHA-256> --repo {args.repo}",
+              file=sys.stderr)
     return 1
 
 
@@ -215,13 +234,19 @@ def cmd_publish(args: argparse.Namespace) -> int:
           f"{len(have)} {verb} be uploaded ({_mb([p for _, p in have])}).")
     for e, _ in have:
         print(f"  {e['pin']}  {e['name']}")
+    bad = damaged(assets or {})
+    if bad:
+        print(f"{len(bad)} assets have other bytes than their name says, and publish never replaces one: delete each "
+              f"with `gh release delete-asset {TAG} <SHA-256> --repo {args.repo}`, then publish again:")
+        for name in bad:
+            print(f"  {name}")
     if absent:
         print(f"{len(absent)} are not in this PC's cache or KW_MIRROR with their pinned bytes (build those tasks "
               "first, or take them from another PC):")
         for e, _ in absent:
             print(f"  {e['pin']}  {e['name']}  {e['url']}")
     if args.dry_run or (not have and assets is not None):
-        return 1 if absent else 0
+        return 1 if absent or bad else 0
     if not shutil.which("gh"):
         print("ERROR: publishing needs the GitHub CLI, `gh`, signed in with write access to the repository.",
               file=sys.stderr)
@@ -245,7 +270,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
             print(f"uploaded {min(i + UPLOAD_BATCH, len(staged))} of {len(staged)}", flush=True)
         if assets is not None:
             _gh("release", "edit", TAG, "--repo", args.repo, "--notes-file", str(notes))
-    return 1 if absent else 0
+    return 1 if absent or bad else 0
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -255,7 +280,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     sub.add_parser("list", help="count the pinned files that may and may not be mirrored")
     c = sub.add_parser("check", help="exit 1 unless every mirrorable pinned file is on the release")
     c.add_argument("--allow-no-release", action="store_true",
-                   help="only warn when the release doesn't exist yet (CI, before the first publish)")
+                   help="only warn when the release doesn't exist yet or GitHub's API doesn't answer (CI)")
     p = sub.add_parser("publish", help="upload the missing mirrorable files (a maintainer, with gh)")
     p.add_argument("--dry-run", action="store_true", help="say what would be uploaded, upload nothing")
     args = ap.parse_args(argv)

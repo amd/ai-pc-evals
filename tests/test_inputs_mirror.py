@@ -128,6 +128,24 @@ def test_publish_creates_the_release_and_never_replaces_an_asset(cached, monkeyp
     assert names == sorted([PIN[OPEN_A.url], PIN[OPEN_B.url]])
 
 
+def test_publish_never_replaces_an_asset_with_other_bytes_but_says_to_delete_it(cached, monkeypatch, capsys):
+    bad = {PIN[OPEN_A.url]: "sha256:" + "0" * 64, PIN[OPEN_B.url]: f"sha256:{PIN[OPEN_B.url]}"}
+    fake_api(monkeypatch, bad)
+    no_gh(monkeypatch)
+    assert im.main(["publish"]) == 1
+    out = capsys.readouterr().out
+    assert "gh release delete-asset inputs" in out and PIN[OPEN_A.url] in out
+    assert im.good_assets(bad) == [PIN[OPEN_B.url]]
+
+
+def test_check_only_warns_when_the_api_does_not_answer_in_ci(cached, monkeypatch, capsys):
+    def down(url):
+        raise urllib.error.URLError("no route")
+    monkeypatch.setattr(im, "_get_json", down)
+    assert im.main(["check"]) == 1
+    assert im.main(["check", "--allow-no-release"]) == 0
+
+
 def test_release_notes_name_each_files_source_and_licence(cached):
     notes = im.release_notes(list(im.mirrorable(im.pinned()).values()))
     assert OPEN_A.url in notes and US in notes and "CC BY 4.0 (Bonterms)" in notes and CLOSED.url not in notes

@@ -187,7 +187,7 @@ def inputs_url() -> str:
     return url if not url or url.endswith("/") else url + "/"
 
 
-_inputs_unreachable_said = False
+_inputs_down = False
 
 
 def _http_status(exc: BaseException) -> Optional[int]:
@@ -202,9 +202,9 @@ def _http_status(exc: BaseException) -> Optional[int]:
 def _from_inputs(src: Source, pin: str, cached: Path) -> bool:
     """Put the inputs release's copy of *src* at *cached*, checked against *pin*. False when the release has none
     (no such asset, a network error or other bytes), and fetch goes on to the publisher."""
-    global _inputs_unreachable_said
+    global _inputs_down
     base = inputs_url()
-    if not base or not redistributable(src):
+    if not base or not redistributable(src) or _inputs_down:  # a mirror that failed once is not asked again
         return False
     staging = CACHE / "_staging"
     staging.mkdir(parents=True, exist_ok=True)
@@ -214,8 +214,8 @@ def _from_inputs(src: Source, pin: str, cached: Path) -> bool:
     except Exception as exc:  # noqa: BLE001 - any failure here means: try the publisher
         part.unlink(missing_ok=True)
         status = _http_status(exc)
-        if status != 404 and not _inputs_unreachable_said:  # a missing asset is normal; a broken mirror is said once
-            _inputs_unreachable_said = True
+        if status != 404:  # a missing asset is normal; a mirror that fails otherwise is said once and left alone
+            _inputs_down = True
             print(f"the inputs mirror {base} did not answer ({status or type(exc).__name__}); "
                   "downloading from the publishers", flush=True)
         return False

@@ -49,7 +49,7 @@ python tools/inputs_mirror.py publish --dry-run  # what publish would upload
 python tools/inputs_mirror.py publish            # upload them (maintainers, signed in to gh)
 ```
 
-`publish` runs on a PC that has built the tasks: it takes each missing file from the cache (or `KW_MIRROR`), checks its SHA-256, uploads it, and creates the release (not marked latest) the first time. It never uploads a file that may not be mirrored and never replaces one already there.
+`publish` runs on a PC that has built the tasks: it takes each missing file from the cache (or `KW_MIRROR`), checks its SHA-256, uploads it, and creates the release (not marked latest) the first time. It never uploads a file that may not be mirrored and never replaces one already there: if `check` reports an asset with other bytes, delete it with `gh release delete-asset inputs <SHA-256>` and publish again.
 
 **A new pin needs its file on the mirror.** The `inputs-mirror` job of the lint workflow runs `check` on every pull request, so a pull request that adds a pin fails until a maintainer runs `publish` from a PC that built it. A new source with a licence string `LICENCES` doesn't list fails the tests until you add it there, as `True` or `False`.
 
