@@ -14,10 +14,10 @@ WORKFLOWS = REPO / ".github" / "workflows"
 #: Workflows that are not checks, and why release.yml doesn't call them.
 NOT_CHECKS = {
     "release.yml": "the release itself",
-    "outside-prs.yml": "closes outside pull requests; checks nothing",
     "dependency-review.yml": "reviews a pull request's dependency diff; a tag has none",
     "doc-audit.yml": "weekly Claude audit of the docs; files issues, gates nothing",
     "security-audit.yml": "weekly semgrep and Claude review; reports to code scanning, gates nothing",
+    "website.yml": "publishes the website after a release, or by hand; gates nothing",
 }
 #: The scheduled Claude audits: they must never reach the answers.
 AUDITS = ("doc-audit.yml", "security-audit.yml")
