@@ -142,6 +142,14 @@ def time_cap_error(seconds: float, cap_seconds: float) -> str:
     return error(seconds, cap_seconds)
 
 
+def read_answer(path: Path) -> str:
+    """The answer file's text, whatever encoding the editor saved it in (UTF-8, UTF-16, ANSI, with or without a
+    byte-order mark): a file that isn't UTF-8 must not stop the run and lose the tasks after it."""
+    from kwengine.extract import decode_text  # noqa: PLC0415  (the engine reads deliverables the same way)
+
+    return decode_text(path.read_bytes()).lstrip("\ufeff").strip()
+
+
 def engine_build() -> str:
     """The running local engine's build (tools/perplexity/engine_info.py), or "" when none answers."""
     try:
@@ -278,12 +286,12 @@ class ManualAgent(Agent):
         shown = app_seconds(reply) if reply.strip() and not stalled else None
         info.update(after_run(self.ask("Optional: time it waited behind another session and the app's local tokens "
                                        "used, e.g. 'queue 2m 10s, tokens 48210' (Enter for none): ")))
-        answer = answer_file.read_text(encoding="utf-8").strip()
+        answer = read_answer(answer_file)
         if not copied:
             notes.append("prompt not staged on the clipboard: answer taken from the answer file only")
         if not answer and not copied:
             self._wait_for_answer_file(answer_file)
-            answer = answer_file.read_text(encoding="utf-8").strip()
+            answer = read_answer(answer_file)
         elif not answer:
             answer = self._clipboard_answer(task, answer_file)
         # Wall time is the agent's own: a wait behind another session is recorded apart, as queue_seconds.
