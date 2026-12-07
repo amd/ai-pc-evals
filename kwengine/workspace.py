@@ -26,11 +26,12 @@ import re
 import shutil
 import time
 import urllib.request
+import uuid
 import zipfile
 import zlib
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ._support import Scrubber, revision
 from .plants import PLANTS
@@ -114,6 +115,55 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+#: The time written into a normalized download in place of the one its publisher stamps on each copy: the day
+#: the normalized files were pinned.
+NORMALIZED_STAMP = datetime(2026, 12, 7, tzinfo=timezone.utc)
+
+
+def _usgs_geojson(url: str, data: bytes) -> bytes:
+    """USGS writes the time of each export into it (``metadata.generated``, ms since the epoch)."""
+    del url
+    stamp = str(int(NORMALIZED_STAMP.timestamp() * 1000)).encode()
+    return re.sub(rb'^(\{"type":"FeatureCollection","metadata":\{"generated":)\d+',
+                  lambda m: m.group(1) + stamp, data, count=1)
+
+
+def _opm_calendar(url: str, data: bytes) -> bytes:
+    """OPM writes the time of each download (DTSTAMP) and a fresh random UID into every event: the stamp is fixed,
+    and each UID is derived from its event's other lines and place in the calendar."""
+    stamp = NORMALIZED_STAMP.strftime("%Y%m%dT%H%M%SZ").encode()
+    events = iter(range(1 << 30))
+
+    def event(m: "re.Match[bytes]") -> bytes:
+        block = m.group(0)
+        rest = re.sub(rb"(?m)^(?:DTSTAMP|UID):[^\r\n]*\r?\n", b"", block)
+        name = f"{url}#{next(events)}:{hashlib.sha256(rest).hexdigest()}"
+        block = re.sub(rb"(?m)^DTSTAMP:[^\r\n]*", lambda _: b"DTSTAMP:" + stamp, block)
+        return re.sub(rb"(?m)^UID:[^\r\n]*", lambda _: b"UID:" + str(uuid.uuid5(uuid.NAMESPACE_URL, name)).encode(),
+                      block)
+
+    return re.sub(rb"(?s)BEGIN:VEVENT\r?\n.*?END:VEVENT", event, data)
+
+
+#: URL prefix -> what makes the publisher's download the same bytes every time. A source's pin is the SHA-256 of
+#: the normalized bytes, so every download (the builder's, the harness's, tools/check_sources.py's) goes through it.
+NORMALIZERS: Dict[str, Callable[[str, bytes], bytes]] = {
+    "https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&": _usgs_geojson,
+    "https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/holidays.ics": _opm_calendar,
+}
+
+
+def normalize_download(url: str, path: Path) -> None:
+    """Rewrite *path*, downloaded from *url*, without the parts its publisher changes on every download."""
+    fix = next((f for prefix, f in NORMALIZERS.items() if url.startswith(prefix)), None)
+    if fix is None:
+        return
+    data = path.read_bytes()
+    fixed = fix(url, data)
+    if fixed != data:
+        path.write_bytes(fixed)
+
+
 def _download(url: str, dest: Path) -> None:
     use_os_trust_store()  # a TLS-inspecting corporate proxy's root is in the OS store, not Python's list
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -122,6 +172,7 @@ def _download(url: str, dest: Path) -> None:
     with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_S, **extra) as resp:
         with open(dest, "wb") as out:
             shutil.copyfileobj(resp, out)
+    normalize_download(url, dest)
 
 
 def mirror_dir() -> Optional[Path]:
