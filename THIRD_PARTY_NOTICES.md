@@ -10,6 +10,11 @@ repository or in its release zip.** `knowledgework/build_fixtures.py` downloads 
 publisher when you build a task, and checks it against a SHA-256 fingerprint. Each file stays under
 its publisher's terms. Using this repository does not give you any rights to them.
 
+The project also keeps a copy of the pinned files whose terms allow redistribution on its GitHub release
+[`inputs`](https://github.com/amd/ai-pc-evals/releases/tag/inputs), so a build still gets them after a publisher
+changes them. Each copy is the publisher's file, unmodified, under the publisher's terms below; the release lists every
+file with its source and licence. Files marked "never redistributed" below are not on it.
+
 If you share task folders you built, you share these files too. Check the terms below first, and don't
 share modified copies of files whose licence forbids changes.
 
