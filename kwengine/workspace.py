@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 import zlib
@@ -114,6 +115,27 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+ALFRED_CSV = "https://alfred.stlouisfed.org/graph/alfredgraph.csv?"
+
+
+def normalize_download(url: str, path: Path) -> None:
+    """Make a download the file its pin names, where the publisher's file differs only in a label.
+
+    FRED's archive (ALFRED) serves a fixed vintage of a series, but heads its column ``<ID>_<YYYYMMDD>``; FRED
+    itself heads it ``<ID>``. The column is renamed back, so the file is the one FRED served that day."""
+    if not url.startswith(ALFRED_CSV):
+        return
+    query = urllib.parse.parse_qs(url[len(ALFRED_CSV):])
+    series, vintage = query.get("id", [""])[0], query.get("vintage_date", [""])[0]
+    if not series or not vintage:
+        return
+    data = path.read_bytes()
+    header, newline, rows = data.partition(b"\n")
+    label = f",{series}_{vintage.replace('-', '')}".encode()
+    if header.rstrip(b"\r").endswith(label):
+        path.write_bytes(header.replace(label, f",{series}".encode()) + newline + rows)
+
+
 def _download(url: str, dest: Path) -> None:
     use_os_trust_store()  # a TLS-inspecting corporate proxy's root is in the OS store, not Python's list
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -122,6 +144,7 @@ def _download(url: str, dest: Path) -> None:
     with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_S, **extra) as resp:
         with open(dest, "wb") as out:
             shutil.copyfileobj(resp, out)
+    normalize_download(url, dest)
 
 
 def mirror_dir() -> Optional[Path]:

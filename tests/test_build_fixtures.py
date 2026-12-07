@@ -41,8 +41,8 @@ def test_verify_pin_names_both_ways_forward(tmp_path, cache):
 
 def test_known_changed_sources_are_pinned_and_called_out(tmp_path):
     usgs = next(u for u in bf.KNOWN_CHANGED if "earthquake.usgs.gov" in u and "format=csv" in u)
-    noaa = next(u for u in bf.KNOWN_CHANGED if "co2_data_mlo.png" in u)
-    for url in (usgs, noaa):
+    opm = next(u for u in bf.KNOWN_CHANGED if "holidays.ics" in u)
+    for url in (usgs, opm):
         assert url in bf.PINS
     f = tmp_path / "x"
     f.write_bytes(b"new")
