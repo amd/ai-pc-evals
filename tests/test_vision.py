@@ -590,3 +590,54 @@ def test_results_tables_add_table_3_for_runs_compared_with_each_other(tmp_path, 
     run_eval.compare_visuals(a, b, client=FakeClient())
     assert rt.main(["--from-graded", f"{graded[0]}=Cloud"]) == 0
     assert "Table 3" not in capsys.readouterr().out
+
+
+# ---- 3D models ------------------------------------------------------------
+
+def box_glb(path, size=(0.08, 0.16, 0.01), colour=(0.2, 0.4, 0.8, 1)):
+    """A binary glTF holding one box: 8 vertices, 12 triangles, one coloured material."""
+    import struct
+
+    w, h, t = (s / 2 for s in size)
+    pts = [(x, y, z) for x in (-w, w) for y in (-h, h) for z in (-t, t)]
+    faces = [(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1),
+             (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)]
+    vb = b"".join(struct.pack("<3f", *p) for p in pts)
+    ib = b"".join(struct.pack("<3H", *f) for f in faces)
+    binary = vb + ib + b"\0" * (-len(ib) % 4)
+    doc = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+           "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
+           "materials": [{"pbrMetallicRoughness": {"baseColorFactor": list(colour)}}],
+           "buffers": [{"byteLength": len(binary)}],
+           "bufferViews": [{"buffer": 0, "byteLength": len(vb)}, {"buffer": 0, "byteOffset": len(vb), "byteLength": len(ib)}],
+           "accessors": [{"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3",
+                          "min": [-w, -h, -t], "max": [w, h, t]},
+                         {"bufferView": 1, "componentType": 5123, "count": 36, "type": "SCALAR"}]}
+    js = json.dumps(doc).encode()
+    js += b" " * (-len(js) % 4)
+    path.write_bytes(b"glTF" + struct.pack("<II", 2, 12 + 8 + len(js) + 8 + len(binary))
+                     + struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(binary), 0x004E4942) + binary)
+
+
+def test_a_3d_model_is_drawn_from_four_views_fitted_to_the_frame(tmp_path):
+    box_glb(tmp_path / "phone.glb")
+    views = render.render(tmp_path / "phone.glb", tmp_path / "out")
+    assert [v.name for v in views] == ["phone-v01-front.png", "phone-v02-back.png", "phone-v03-side.png",
+                                       "phone-v04-three-quarter-back.png"]
+    front, side = (Image.open(v).convert("RGB") for v in views[::2][:2])
+    box = lambda im: im.point(lambda v: 255 if v < 200 else 0).convert("L").getbbox()  # noqa: E731
+    (l1, t1, r1, b1), (l2, t2, r2, b2) = box(front), box(side)
+    assert (r1 - l1) > 4 * (r2 - l2) and abs((b1 - t1) - (b2 - t2)) < 4  # the face is wide, the edge thin
+    assert front.getpixel((512, 512))[2] > front.getpixel((512, 512))[0]  # the material's blue
+    (tmp_path / "bad.glb").write_bytes(b"not a model")
+    with pytest.raises(render.RenderError, match="not a binary glTF"):
+        render.render(tmp_path / "bad.glb", tmp_path / "out")
+
+
+def test_the_reference_photo_is_shown_first_and_labelled(tmp_path):
+    client = FakeClient()
+    photo, page = png(tmp_path / "photo.png", color=(20, 200, 20)), png(tmp_path / "view.png", color=(220, 20, 20))
+    vj.absolute(client, "model this phone", [page], [photo])
+    content = client.calls[0]["messages"][0]["content"]
+    assert content[0]["text"].startswith("REFERENCE") and content[2]["text"] == "The deliverable:"
+    assert not is_red(content[1]) and is_red(content[3])

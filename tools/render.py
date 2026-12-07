@@ -7,7 +7,7 @@ usage: python tools/render.py <file> <out-dir> [--backend auto|office|libreoffic
 Everything goes through PDF: Office (PowerShell COM, Windows) or LibreOffice converts
 pptx/docx/xlsx, Chrome prints html, and pypdfium2 (PDFium) rasterises the pages. Images pass through.
 With --backend auto, a Windows PC without Office (its COM classes not registered) falls back to
-LibreOffice when soffice is found.
+LibreOffice when soffice is found. A 3D model (.glb) is drawn from four fixed views with numpy and Pillow.
 The source is copied first, so a deliverable is never opened in place.
 """
 from __future__ import annotations
@@ -25,6 +25,7 @@ from pathlib import Path
 OFFICE = {".pptx", ".ppt", ".docx", ".doc", ".xlsx", ".xlsm", ".xls"}
 HTML = {".html", ".htm"}
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+MODELS = {".glb"}
 CONVERT_TIMEOUT_S = 180
 MAX_PAGES = 40
 
@@ -188,13 +189,134 @@ def pdf_to_pngs(pdf: Path, out_dir: Path, stem: str, dpi: int) -> list[Path]:
     return out
 
 
+def _glb_triangles(path: Path):
+    """A binary glTF's triangles in world space, each with its material's base colour: (n, 3, 3) and (n, 3)."""
+    import json
+    import struct
+
+    import numpy as np
+
+    data = path.read_bytes()
+    if data[:4] != b"glTF":
+        raise RenderError(f"{path.name} is not a binary glTF file")
+    doc, binary, pos = {}, b"", 12
+    while pos + 8 <= len(data):
+        size, kind = struct.unpack_from("<II", data, pos)
+        chunk = data[pos + 8:pos + 8 + size]
+        doc = json.loads(chunk.decode("utf-8").rstrip(" \x00")) if kind == 0x4E4F534A else doc
+        binary = chunk if kind == 0x004E4942 else binary
+        pos += 8 + size
+    kinds = {5120: "i1", 5121: "u1", 5122: "i2", 5123: "u2", 5125: "u4", 5126: "f4"}
+    width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
+
+    def read(index):
+        acc = doc["accessors"][index]
+        view = doc["bufferViews"][acc["bufferView"]]
+        dtype, n = np.dtype(kinds[acc["componentType"]]).newbyteorder("<"), width[acc["type"]]
+        stride = view.get("byteStride") or dtype.itemsize * n
+        start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        rows = [np.frombuffer(binary, dtype, n, start + i * stride) for i in range(acc["count"])]
+        return np.array(rows).reshape(acc["count"], n)
+
+    def local(node):
+        if "matrix" in node:
+            return np.array(node["matrix"], float).reshape(4, 4).T
+        x, y, z, w = node.get("rotation", [0, 0, 0, 1])
+        rot = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+        m = np.eye(4)
+        m[:3, :3] = rot * np.array(node.get("scale", [1, 1, 1]))
+        m[:3, 3] = node.get("translation", [0, 0, 0])
+        return m
+
+    tris, colours = [], []
+    nodes = doc.get("nodes", [])
+
+    def walk(i, parent):
+        world = parent @ local(nodes[i])
+        for prim in doc["meshes"][nodes[i]["mesh"]]["primitives"] if "mesh" in nodes[i] else []:
+            if prim.get("mode", 4) != 4:
+                continue
+            pts = read(prim["attributes"]["POSITION"])[:, :3].astype(float)
+            pts = (np.c_[pts, np.ones(len(pts))] @ world.T)[:, :3]
+            idx = read(prim["indices"]).ravel() if "indices" in prim else np.arange(len(pts))
+            mat = (doc.get("materials") or [{}] * (prim.get("material", 0) + 1))[prim.get("material", 0)]
+            base = mat.get("pbrMetallicRoughness", {}).get("baseColorFactor", [0.7, 0.7, 0.7, 1])[:3]
+            tris.append(pts[idx[: len(idx) // 3 * 3]].reshape(-1, 3, 3))
+            colours.append(np.tile(base, (len(tris[-1]), 1)))
+        for child in nodes[i].get("children", []):
+            walk(child, world)
+
+    scenes = doc.get("scenes") or [{"nodes": list(range(len(nodes)))}]
+    for root in scenes[doc.get("scene", 0)].get("nodes", []):
+        walk(root, np.eye(4))
+    if not tris:
+        raise RenderError(f"{path.name} has no triangles to render")
+    return np.concatenate(tris), np.concatenate(colours)
+
+
+#: The views a person turns a model to: (name, yaw, pitch) in degrees, glTF axes (Y up, front facing +Z).
+MODEL_VIEWS = (("front", 0, 0), ("back", 180, 0), ("side", 90, 0), ("three-quarter back", 145, 20))
+
+
+def model_views(path: Path, out_dir: Path, size: int = 1024) -> list[Path]:
+    """A 3D model rendered from MODEL_VIEWS, flat-shaded, each fitted to the frame: one PNG per view. Software
+    rendering with numpy and Pillow, so no 3D application is needed on the grading PC."""
+    import numpy as np
+    from PIL import Image
+
+    tris, colours = _glb_triangles(path)
+    tris = tris - (tris.reshape(-1, 3).min(0) + tris.reshape(-1, 3).max(0)) / 2
+    light = np.array([0.4, 0.6, 0.7]) / np.linalg.norm([0.4, 0.6, 0.7])
+    out = []
+    for n, (name, yaw, pitch) in enumerate(MODEL_VIEWS, start=1):
+        a, b = np.radians(yaw), np.radians(pitch)
+        turn = np.array([[np.cos(a), 0, -np.sin(a)], [0, 1, 0], [np.sin(a), 0, np.cos(a)]])
+        tilt = np.array([[1, 0, 0], [0, np.cos(b), -np.sin(b)], [0, np.sin(b), np.cos(b)]])
+        view = tris @ (tilt @ turn).T  # camera looks down -Z
+        flat = view.reshape(-1, 3)
+        scale = 0.85 * size / max(np.ptp(flat[:, 0]), np.ptp(flat[:, 1]), 1e-9)
+        normals = np.cross(view[:, 1] - view[:, 0], view[:, 2] - view[:, 0])
+        lengths = np.linalg.norm(normals, axis=1)
+        keep = lengths > 0
+        shade = 0.35 + 0.65 * np.abs((normals[keep] / lengths[keep, None]) @ (tilt @ turn @ light))
+        pixels = np.full((size, size, 3), 236, np.uint8)
+        depth = np.full((size, size), -np.inf)
+        rgb = (np.clip(colours[keep] * shade[:, None], 0, 1) ** (1 / 2.2) * 255).astype(np.uint8)  # linear to sRGB
+        for tri, c in zip(view[keep], rgb):  # a depth buffer: the nearest surface wins at every pixel
+            x, y = size / 2 + tri[:, 0] * scale, size / 2 - tri[:, 1] * scale
+            x0, x1 = max(int(x.min()), 0), min(int(np.ceil(x.max())) + 1, size)
+            y0, y1 = max(int(y.min()), 0), min(int(np.ceil(y.max())) + 1, size)
+            if x0 >= x1 or y0 >= y1:
+                continue
+            px, py = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
+            area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])
+            if abs(area) < 1e-12:
+                continue
+            w0 = ((x[1] - px) * (y[2] - py) - (x[2] - px) * (y[1] - py)) / area
+            w1 = ((x[2] - px) * (y[0] - py) - (x[0] - px) * (y[2] - py)) / area
+            w2 = 1 - w0 - w1
+            inside = (w0 >= 0) & (w1 >= 0) & (w2 >= 0)
+            z = w0 * tri[0, 2] + w1 * tri[1, 2] + w2 * tri[2, 2]
+            near = inside & (z > depth[y0:y1, x0:x1])
+            depth[y0:y1, x0:x1][near] = z[near]
+            pixels[y0:y1, x0:x1][near] = c
+        dest = out_dir / f"{path.stem}-v{n:02d}-{name.replace(' ', '-')}.png"
+        Image.fromarray(pixels).save(dest)
+        out.append(dest)
+    return out
+
+
 def render(path: Path, out_dir: Path, backend: str = "auto", dpi: int = 110) -> list[Path]:
-    """PNG files, one per slide or page, written to *out_dir* in order."""
+    """PNG files, one per slide or page (or per view of a 3D model), written to *out_dir* in order."""
     path = Path(path)
     if not path.is_file():
         raise RenderError(f"{path} does not exist")
     out_dir.mkdir(parents=True, exist_ok=True)
     suffix = path.suffix.lower()
+    if suffix in MODELS:
+        return model_views(path, out_dir)
     if suffix in IMAGES:
         dest = out_dir / f"{path.stem}-p01{suffix}"
         shutil.copyfile(path, dest)
