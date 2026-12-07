@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import time
+import urllib.parse
 import urllib.request
 import uuid
 import zipfile
@@ -145,16 +146,35 @@ def _opm_calendar(url: str, data: bytes) -> bytes:
     return re.sub(rb"(?s)BEGIN:VEVENT\r?\n.*?END:VEVENT", event, data)
 
 
-#: URL prefix -> what makes the publisher's download the same bytes every time. A source's pin is the SHA-256 of
-#: the normalized bytes, so every download (the builder's, the harness's, tools/check_sources.py's) goes through it.
+ALFRED_CSV = "https://alfred.stlouisfed.org/graph/alfredgraph.csv?"
+
+
+def _alfred_csv(url: str, data: bytes) -> bytes:
+    """FRED's archive (ALFRED) serves a fixed vintage of a series, but heads its column ``<ID>_<YYYYMMDD>``; FRED
+    itself heads it ``<ID>``. The column is renamed back, so the file is the one FRED served that day."""
+    query = urllib.parse.parse_qs(url[len(ALFRED_CSV):])
+    series, vintage = query.get("id", [""])[0], query.get("vintage_date", [""])[0]
+    if not series or not vintage:
+        return data
+    header, newline, rows = data.partition(b"\n")
+    label = f",{series}_{vintage.replace('-', '')}".encode()
+    if not header.rstrip(b"\r").endswith(label):
+        return data
+    return header.replace(label, f",{series}".encode()) + newline + rows
+
+
+#: URL prefix -> what makes the publisher's download the file its pin names: the same bytes on every download, or
+#: the bytes the publisher served when it was pinned. A source's pin is the SHA-256 of the normalized bytes, so every
+#: download (the builder's, the harness's, tools/check_sources.py's) goes through it.
 NORMALIZERS: Dict[str, Callable[[str, bytes], bytes]] = {
     "https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&": _usgs_geojson,
     "https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/holidays.ics": _opm_calendar,
+    ALFRED_CSV: _alfred_csv,
 }
 
 
 def normalize_download(url: str, path: Path) -> None:
-    """Rewrite *path*, downloaded from *url*, without the parts its publisher changes on every download."""
+    """Rewrite *path*, downloaded from *url*, as the file its pin names (``NORMALIZERS``); other files are left be."""
     fix = next((f for prefix, f in NORMALIZERS.items() if url.startswith(prefix)), None)
     if fix is None:
         return
