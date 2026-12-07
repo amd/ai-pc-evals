@@ -43,7 +43,16 @@ jobs:
           npm install -g @opencode/cli || echo "::warning::OpenCode did not install"
           npm install -g --ignore-scripts @earendil-works/pi-coding-agent || echo "::warning::Pi did not install"
           npm install -g openclaw || echo "::warning::OpenClaw did not install"
-          curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash || echo "::warning::Hermes did not install"
+          # Hermes: its installer script pinned to the v0.23.6 commit and checked by SHA-256 before it runs (it still
+          # installs Hermes's latest stable release). Re-pin both when the script stops working.
+          hermes_sh="$RUNNER_TEMP/hermes-install.sh"
+          if curl -fsSL -o "$hermes_sh" \
+              https://raw.githubusercontent.com/NousResearch/hermes-agent/a6d60eda2aa6d0bf59189a79647ca8e35600a141/scripts/install.sh \
+              && echo "8d965a522cc93defb2690c3928591fb0a2a8b85e8ed727efe385cf868a89068a  $hermes_sh" | sha256sum -c -; then
+            bash "$hermes_sh" || echo "::warning::Hermes did not install"
+          else
+            echo "::warning::Hermes did not install: its pinned installer did not download or match its SHA-256"
+          fi
           # GAIA: pinned to the release the gaia entry is written for (its `about`), not the latest, since the entry
           # also depends on GAIA's state variables and `gaia daemon stop`, which --help doesn't show. The CLI alone:
           # `gaia --help` lists the -p flags, without the agent package or Lemonade. In its own pipx environment,

@@ -9,8 +9,9 @@ usage: python tools/check_sources.py [drift] [--json FILE] [--markdown FILE] [--
 ``drift`` downloads every URL in knowledgework/build_fixtures.py's PINS (EXTRA_SOURCES included) the way the
 builder does, hashes it and sorts it into ok, changed (a new SHA-256), unreachable (an HTTP status or a network
 error) or blocked (401, 403, 429, 451, or a bot-check page instead of the file), with the tasks built from it.
-Sources already acknowledged as changed (KNOWN_CHANGED: their pinned bytes come from the team mirror) and the
-volatile ones (VOLATILE: new bytes on every download) are reported apart, as information. It exits 1 when another
+Sources already acknowledged as changed (KNOWN_CHANGED: their pinned bytes come from a mirror), the volatile ones
+(VOLATILE: new bytes on every download) and a changed source whose pinned file is on the inputs release
+(tools/inputs_mirror.py: a run still gets the pinned bytes) are reported apart, as information. It exits 1 when another
 source changed, or any other source is unreachable or blocked.
 
 ``impact`` needs the answers (the answers passphrase, for secrets/answers.enc). For each task of a source that changed
@@ -19,7 +20,7 @@ in a throwaway folder deleted after) and compares the keys, field by field, with
 Per task: the key is unchanged, would change (the names of the fields), or the build failed. It exits 1 unless
 every key is unchanged.
 
-``report`` writes the issue body from the two JSON files (either may be missing) for the weekly CI issue.
+``report`` writes the issue body from the two JSON files (either may be missing) for the daily CI issue.
 
 Nothing here prints an answer: what it writes names tasks, input files, URLs, hashes and key field names only, and
 every text is first matched against the answers' salted fingerprints (secrets/manifest.json, no passphrase
@@ -40,7 +41,7 @@ import urllib.parse
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 REPO = Path(__file__).resolve().parents[1]
 for _p in (REPO, REPO / "tools", REPO / "knowledgework"):
@@ -52,7 +53,7 @@ import fingerprints as fp  # noqa: E402
 
 BUILD = REPO / "knowledgework" / "build_fixtures.py"
 TASK_FILES = (REPO / "knowledgework" / "tasks.public.json", REPO / "knowledgework" / "verify_tasks.json")
-DOCS_ANCHOR = "docs/TASKS.md#when-a-source-changes-upstream-the-weekly-check"
+DOCS_ANCHOR = "docs/TASKS.md#when-a-source-changes-upstream-the-daily-check"
 ISSUE_TITLE = "Upstream sources changed"
 
 #: HTTP statuses that mean the publisher refuses us, not that the file is gone.
@@ -124,8 +125,10 @@ def say(text: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def source_index(task_files: Sequence[Path] = TASK_FILES) -> List[Dict[str, Any]]:
-    """Every pinned URL with its file name, its pin and the tasks built from it."""
+def source_index(task_files: Sequence[Path] = TASK_FILES, mirrored: Iterable[str] = ()) -> List[Dict[str, Any]]:
+    """Every pinned URL with its file name, its pin, the tasks built from it, and whether its pinned file is on the
+    inputs release (*mirrored*: the SHA-256s it holds)."""
+    mirrored = set(mirrored)
     tasks: Dict[str, set] = defaultdict(set)
     names: Dict[str, str] = {}
     for task, sources in bf.SOURCES.items():
@@ -145,7 +148,8 @@ def source_index(task_files: Sequence[Path] = TASK_FILES) -> List[Dict[str, Any]
     for url, pin in bf.PINS.items():
         name = names.get(url) or Path(urllib.parse.urlparse(url).path).name or url
         out.append({"url": url, "name": name, "pin": pin, "tasks": sorted(tasks.get(url, ())),
-                    "volatile": url in bf.VOLATILE, "acknowledged": url in bf.KNOWN_CHANGED})
+                    "volatile": url in bf.VOLATILE, "acknowledged": url in bf.KNOWN_CHANGED,
+                    "mirrored": pin in mirrored})
     return sorted(out, key=lambda s: (s["tasks"][:1], s["url"]))
 
 
@@ -213,8 +217,10 @@ def check_one(source: Mapping[str, Any], tmp: Path, *, download: Callable[..., N
 
 
 def fails(result: Mapping[str, Any]) -> bool:
-    """Whether a source's result is a problem: anything but ok, except for an acknowledged or volatile source."""
-    return result["status"] != "ok" and not (result["volatile"] or result["acknowledged"])
+    """Whether a source's result is a problem: anything but ok, except for an acknowledged or volatile source, and a
+    change to a source whose pinned file is on the inputs release (a run still gets the pinned bytes)."""
+    covered = result["status"] == "changed" and result.get("mirrored")
+    return result["status"] != "ok" and not (result["volatile"] or result["acknowledged"] or covered)
 
 
 def drift(sources: Sequence[Mapping[str, Any]], *, download: Optional[Callable[..., None]] = None, jobs: int = 4,
@@ -279,9 +285,11 @@ def drift_markdown(report: Mapping[str, Any]) -> str:
         lines.append("")
     else:
         lines += ["No source needs action.", ""]
-    for title, sel in (("Acknowledged as changed upstream (KNOWN_CHANGED; built from the team mirror)",
-                        [r for r in info if not r["volatile"]]),
-                       ("Volatile (new bytes on every download; built from the team mirror)",
+    for title, sel in (("Changed upstream, on the inputs mirror (runs get the pinned bytes; add the URL to "
+                        "KNOWN_CHANGED, or re-pin)", [r for r in info if not r["volatile"] and not r["acknowledged"]]),
+                       ("Acknowledged as changed upstream (KNOWN_CHANGED; built from a mirror)",
+                        [r for r in info if r["acknowledged"] and not r["volatile"]]),
+                       ("Volatile (new bytes on every download; built from a mirror)",
                         [r for r in info if r["volatile"]])):
         if sel:
             lines += [f"{title}, for information:", ""]
@@ -441,14 +449,15 @@ def impact_markdown(result: Mapping[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# report (the weekly issue)
+# report (the daily issue)
 # ---------------------------------------------------------------------------
 
 
 def action(entries: Sequence[Mapping[str, Any]]) -> str:
     if entries and all(e["result"] == "unchanged" for e in entries):
-        return ("**Mirror it**: the key is unchanged. Keep the pinned file in the team mirror (KW_MIRROR) and add the "
-                "URL to KNOWN_CHANGED; or, if the new file is the better source, re-pin it (PINS and the task file's "
+        return ("**Mirror it**: the key is unchanged. Publish the pinned file to the inputs mirror "
+                "(`tools/inputs_mirror.py publish`; the team mirror, KW_MIRROR, if its licence doesn't allow it) and "
+                "add the URL to KNOWN_CHANGED; or, if the new file is the better source, re-pin it (PINS and the task file's "
                 "sha256) without a re-key. The build doesn't derive the judge's rubric: check its facts against the "
                 "new file before re-pinning.")
     if any(e["result"] == "changed" for e in entries):
@@ -458,10 +467,14 @@ def action(entries: Sequence[Mapping[str, Any]]) -> str:
     return "**Check by hand**: build the task from the new file (`build_fixtures.py --only <task>`) and compare."
 
 
+def _info_kind(r: Mapping[str, Any]) -> str:
+    return "volatile" if r["volatile"] else "acknowledged" if r["acknowledged"] else "on the inputs mirror"
+
+
 def issue_body(report: Optional[Mapping[str, Any]], result: Optional[Mapping[str, Any]], *, run_url: str = "",
                drift_result: str = "", impact_result: str = "", docs_url: str = "") -> Tuple[str, bool]:
     """(the issue's body, whether there is a problem)."""
-    lines = [f"The weekly check of the pinned web sources found problems: {run_url}".rstrip(": "), ""]
+    lines = [f"The daily check of the pinned web sources found problems: {run_url}".rstrip(": "), ""]
     problem = drift_result not in ("", "success") or impact_result not in ("", "success", "skipped")
     if report is None:
         lines += ["The source check did not produce a report: see the log of the run.", ""]
@@ -495,7 +508,7 @@ def issue_body(report: Optional[Mapping[str, Any]], result: Optional[Mapping[str
         info = [r for r in report["sources"] if not r["fails"] and r["status"] != "ok"]
         if info:
             lines += ["## For information (these don't fail the check)", ""]
-            lines += [f"- {'volatile' if r['volatile'] else 'acknowledged'}: {r['name']} ({_tasks(r)}): "
+            lines += [f"- {_info_kind(r)}: {r['name']} ({_tasks(r)}): "
                       f"{r['status']}" for r in info]
             lines.append("")
     if drift_result not in ("", "success") and report is not None and not any(r["fails"] for r in report["sources"]):
@@ -535,7 +548,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         p.add_argument("--json", type=Path)
         p.add_argument("--markdown", type=Path)
         p.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
-    r = sub.add_parser("report", help="write the weekly issue's body")
+    r = sub.add_parser("report", help="write the daily issue's body")
     r.add_argument("--drift", type=Path)
     r.add_argument("--impact", type=Path)
     r.add_argument("--out", type=Path, required=True)
@@ -551,11 +564,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
 
 
+def _mirrored() -> List[str]:
+    """The SHA-256s on the inputs release (tools/inputs_mirror.py); none when it can't be read."""
+    import inputs_mirror
+
+    try:
+        return inputs_mirror.good_assets(inputs_mirror.release_assets())  # an asset with other bytes doesn't count
+    except Exception as e:  # noqa: BLE001 - without the list, every change is reported as needing action
+        say(f"could not read the inputs release ({type(e).__name__}): every changed source is reported as needing "
+            "action")
+        return []
+
+
 def _drift(args: argparse.Namespace) -> int:
     from kwengine.tls import use_os_trust_store
 
     use_os_trust_store()
-    report = drift(source_index(), jobs=args.jobs, timeout=args.timeout)
+    report = drift(source_index(mirrored=_mirrored()), jobs=args.jobs, timeout=args.timeout)
     text = json.dumps(report, indent=1)
     md = drift_markdown(report)
     guard(text + md, "the drift report")

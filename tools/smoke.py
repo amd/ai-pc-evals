@@ -9,7 +9,9 @@ same way on a PC. It catches a file run_eval.py needs that the package leaves ou
 run_eval.py's run path, neither of which the unit tests see:
 
 1. builds the zip with tools/package.py (a committed, clean tree: package.py refuses a dirty one);
-2. unzips it into a fresh folder and makes a venv there from the package's requirements.txt;
+2. unzips it into a fresh folder, checks its docs' links there (tools/check_doc_links.py, so a link to a file the
+   zip leaves out fails, and every relative link in CLAUDE.md and the ai-pc-evals skill an agent follows), and
+   makes a venv there from the package's requirements.txt;
 3. runs run_eval.py --list-tasks and --list-agents from the unzipped copy;
 4. adds a stub agent to the COPY's tools/agents/agents.json (never this repo's): a short script that
    writes the task's deliverables into the task folder and prints an answer (no model, network or key);
@@ -34,8 +36,14 @@ import time
 import zipfile
 from pathlib import Path
 from typing import IO, List, Optional, Sequence
+from urllib.parse import unquote
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_doc_links  # noqa: E402
+
+#: The docs an agent working from the zip reads first: every relative link in them must be in the zip.
+AGENT_DOCS = ("CLAUDE.md", ".claude/skills/ai-pc-evals/*.md")
 DEFAULT_TASK = "smoke:kw-00-smoke"
 STUB = "smoke-stub"
 STUB_ANSWER = "smoke stub: task done"
@@ -135,6 +143,22 @@ def unzip(zpath: Path, dest: Path) -> Path:
     return roots[0]
 
 
+def agent_doc_links(root: Path) -> List[str]:
+    """Relative links in AGENT_DOCS whose file is not in *root* (an unzipped copy); [] when all are there."""
+    docs = [d for pattern in AGENT_DOCS for d in sorted(root.glob(pattern))]
+    if not (root / "CLAUDE.md").is_file() or len(docs) < 2:
+        return [f"CLAUDE.md or the ai-pc-evals skill is missing from the package: found {len(docs)} of {AGENT_DOCS}"]
+    missing = []
+    for doc in docs:
+        for n, raw in check_doc_links.links(doc.read_text(encoding="utf-8", errors="replace")):
+            target = raw.strip("<>").partition("#")[0]
+            if not target or check_doc_links.SCHEME.match(target) or target.startswith("//"):
+                continue
+            if not (doc.parent / unquote(target)).exists():
+                missing.append(f"{doc.relative_to(root).as_posix()}:{n}: {target}")
+    return missing
+
+
 def task_spec(root: Path, suite: str, task_id: str) -> dict:
     data = json.loads((root / "knowledgework" / "tasks.public.json").read_text(encoding="utf-8"))
     if task_id not in data["suites"].get(suite, []):
@@ -207,6 +231,10 @@ def smoke(work: Path, suite: str, task_id: str) -> Path:
     zpath = build_zip(work / "dist")
     root = unzip(zpath, work / "install")
     print(f"unzipped {zpath.name} into {root}", flush=True)
+    run([sys.executable, "-I", root / "tools" / "check_doc_links.py", root], cwd=work)
+    missing = agent_doc_links(root)
+    if missing:
+        raise SmokeError("CLAUDE.md or the skill links to files the zip leaves out: " + "; ".join(missing))
     venv = root / ".venv"
     run([sys.executable, "-m", "venv", venv], cwd=work)
     python = venv_python(venv)

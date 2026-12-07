@@ -18,6 +18,7 @@ from typing import List, Optional
 
 from . import workspace
 from ._support import DEFAULT_JUDGE_MODEL, JUDGE_BACKEND_ENV, JUDGE_BACKENDS
+from .extract import decode_text
 
 EPILOG = """
 Examples:
@@ -191,8 +192,8 @@ def build_parser(prog: str = "kwengine") -> argparse.ArgumentParser:
         "--judge-backend",
         choices=JUDGE_BACKENDS,
         default=None,
-        help=f"How the judge is called: claude-code (`claude -p`, signed in) or api (the Anthropic Messages API "
-        f"on ANTHROPIC_API_KEY). Default: ${JUDGE_BACKEND_ENV}, else claude-code (api when the claude CLI is "
+        help=f"How the judge is called: claude-code (`claude -p`, signed in), api (the Anthropic Messages API "
+        f"on ANTHROPIC_API_KEY) or openai (an OpenAI-compatible API; needs --judge-model). Default: ${JUDGE_BACKEND_ENV}, else claude-code (api when the claude CLI is "
         "missing and a key is set)",
     )
     grade.add_argument(
@@ -240,6 +241,23 @@ def build_parser(prog: str = "kwengine") -> argparse.ArgumentParser:
 
 def _path(value: Optional[str]) -> Optional[Path]:
     return Path(value).expanduser() if value else None
+
+
+def _text(value: str) -> str:
+    """*value* as compared with a prompt: no byte-order mark, one kind of line ending, no space around it."""
+    return value.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def _check_cost_source(run_dir: Path, args: argparse.Namespace) -> None:
+    """Refuse a cost of another kind than the run's other tasks have (--credits on one, --reported-cost-usd on
+    another): they don't add up to one run's cost."""
+    from .grade import _cost  # pylint: disable=import-outside-toplevel
+
+    mine = _cost({"credits": args.credits, "reported_cost_usd": args.reported_cost_usd})[1]
+    others = {_cost(r)[1] for r in workspace.recorded(run_dir) if r.get("task") != args.task_id} - {"", mine}
+    if mine and others:
+        raise ValueError(f"the run's other tasks were priced as {sorted(others)[0]}, this one as {mine}: give every "
+                         "task of one run the same kind of cost (--credits or --reported-cost-usd), or neither")
 
 
 def require_psutil() -> None:
@@ -304,9 +322,19 @@ def run(args: argparse.Namespace) -> None:
             print(f"[OUTPUT] {out.resolve()}")
             return
         if action == "record":
-            answer = Path(args.answer_file).read_text(encoding="utf-8")
+            # A UTF-8 BOM or UTF-16 (PowerShell 5.1's default) is decoded, not kept or refused; newlines as before.
+            answer = decode_text(Path(args.answer_file).read_bytes()).replace("\r\n", "\n").replace("\r", "\n")
+            run = workspace.read_run(Path(args.run_dir))
+            _check_cost_source(Path(args.run_dir), args)
+            # A missed click on the app's copy button leaves the pasted prompt on the clipboard: never the answer,
+            # with --force or without.
+            prompt = (run["tasks"].get(args.task_id) or {}).get("prompt") or ""
+            if prompt.strip() and _text(answer) == _text(prompt):
+                raise ValueError(f"{args.answer_file} holds the prompt of {args.task_id}, not the agent's answer "
+                                 "(the clipboard still held the prompt): copy the answer from the app again, save "
+                                 "it in that file, and record again")
             # A run recorded by hand can't be stopped at its cap: past it, it is graded as timed out.
-            cap = workspace.time_cap_seconds(workspace.read_run(Path(args.run_dir)), args.task_id)
+            cap = workspace.time_cap_seconds(run, args.task_id)
             over = workspace.time_cap_error(args.wall_seconds, cap) if args.outcome != "did-not-run" else ""
             path = workspace.record(
                 Path(args.run_dir),

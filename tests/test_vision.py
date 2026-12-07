@@ -556,9 +556,11 @@ def test_compare_visuals_on_the_command_line(tmp_path, monkeypatch, capsys):
     import run_eval
 
     seen = []
-    monkeypatch.setattr(run_eval, "compare_visuals", lambda a, b, patterns=None: seen.append((a, b, patterns)) or "t")
-    assert run_eval.main(["--compare-visuals", str(tmp_path / "a"), str(tmp_path / "b"), "--tasks", "kw-0*"]) == 0
-    assert seen == [(tmp_path / "a", tmp_path / "b", "kw-0*")]
+    monkeypatch.setattr(run_eval, "compare_visuals", lambda a, b, patterns=None, judge_model=None:
+                        seen.append((a, b, patterns, judge_model)) or "t")
+    assert run_eval.main(["--compare-visuals", str(tmp_path / "a"), str(tmp_path / "b"), "--tasks", "kw-0*",
+                          "--judge-model", "qwen-vl"]) == 0
+    assert seen == [(tmp_path / "a", tmp_path / "b", "kw-0*", "qwen-vl")]
     monkeypatch.setattr(run_eval, "compare_visuals", lambda *a, **k: (_ for _ in ()).throw(run_eval.EvalError("no")))
     assert run_eval.main(["--compare-visuals", "a", "b"]) == 1 and "ERROR: no" in capsys.readouterr().err
 
@@ -590,3 +592,159 @@ def test_results_tables_add_table_3_for_runs_compared_with_each_other(tmp_path, 
     run_eval.compare_visuals(a, b, client=FakeClient())
     assert rt.main(["--from-graded", f"{graded[0]}=Cloud"]) == 0
     assert "Table 3" not in capsys.readouterr().out
+
+
+# ---- the openai backend ---------------------------------------------------
+
+from test_judge_openai import endpoint, reply  # noqa: E402,F401 - a local OpenAI-compatible server
+
+
+
+def seeing(judgement):
+    """A vision model's replies: the probe square's colour when asked, else *judgement*."""
+    def answer(body):
+        parts = body["messages"][-1]["content"]
+        if "What colour" not in parts[-1]["text"]:
+            return reply(judgement)
+        png_bytes = base64.b64decode(parts[0]["image_url"]["url"].split(",", 1)[1])
+        rgb = Image.open(io.BytesIO(png_bytes)).convert("RGB").getpixel((0, 0))
+        return reply(next(c for c, v in vj.PROBE_COLOURS.items() if v == rgb).title() + ".")
+    return answer
+
+def test_the_openai_vision_judge_sends_the_pages_as_images_and_reads_its_json(tmp_path, endpoint):  # noqa: F811
+    def answer(body):
+        pair = body["messages"][0]["content"].startswith(vj.PAIRWISE)
+        return reply(json.dumps(pair_reply("tie") if pair else absolute_reply(4)))
+    endpoint["replies"] = [(200, answer, None)]
+    client = vj.make_client("qwen-vl", endpoint["env"])
+    r = vj.judge(client, "make a slide", ["one slide"], "", [png(tmp_path / "a.png")], [png(tmp_path / "b.png")])
+    assert r["model"] == "qwen-vl" and r["absolute"]["A"]["scores"]["formatting"] == 4
+    assert r["pairwise"]["overall"] == "tie" and len(endpoint["requests"]) == 4
+    body = next(q["body"] for q in endpoint["requests"] if q["body"]["messages"][0]["content"].startswith(vj.RUBRIC))
+    assert body["model"] == "qwen-vl" and body["response_format"]["json_schema"]["schema"] == vj.ABSOLUTE_SCHEMA
+    system, user = body["messages"]
+    assert system["role"] == "system" and system["content"].startswith(vj.RUBRIC)
+    assert user["content"][0]["image_url"]["url"].startswith("data:image/png;base64,")
+    assert "make a slide" in user["content"][-1]["text"]
+
+
+def test_the_openai_vision_judge_reads_a_fenced_reply_and_refuses_one_that_is_not_json(tmp_path, endpoint):  # noqa: F811
+    client = vj.make_client("qwen-vl", endpoint["env"])
+    page = [png(tmp_path / "a.png")]
+    endpoint["replies"] = [(200, reply("<think>hm</think>```json\n" + json.dumps(absolute_reply(3)) + "\n```"), None)]
+    assert vj.absolute(client, "make a slide", page)["scores"]["usefulness"] == 3
+    endpoint["replies"] = [(200, reply("Looks fine to me."), None)]
+    with pytest.raises(vj.JudgeError, match="not JSON"):
+        vj.absolute(client, "make a slide", page)
+    endpoint["replies"] = [(200, reply("{", finish="length"), None)]
+    with pytest.raises(vj.JudgeError, match="cut off"):
+        vj.absolute(client, "make a slide", page)
+
+
+def test_the_vision_judge_is_claude_unless_the_judge_backend_is_openai(endpoint, monkeypatch):  # noqa: F811
+    import anthropic
+
+    monkeypatch.setattr(anthropic, "Anthropic", lambda *a, **k: "claude-client")
+    assert vj.make_client("qwen-vl", {}) == "claude-client" and vj.model_name("claude-client") == vj.MODEL
+    assert vj.make_client("qwen-vl", {**endpoint["env"], vj.ft.JUDGE_BACKEND_ENV: "api"}) == "claude-client"
+    with pytest.raises(ValueError, match="Claude model"):  # refused as the text judge refuses it
+        vj.make_client(vj.MODEL, endpoint["env"])
+    with pytest.raises(ValueError, match="KW_JUDGE_API_KEY"):  # OpenAI's own API needs its key
+        vj.make_client("gpt-5.2", {vj.ft.JUDGE_BACKEND_ENV: "openai"})
+
+
+def test_vision_json_names_the_openai_model_that_scored_it(tmp_path, endpoint, monkeypatch):  # noqa: F811
+    import run_eval
+
+    for k, v in endpoint["env"].items():
+        monkeypatch.setenv(k, v)
+    endpoint["replies"] = [(200, seeing(json.dumps(absolute_reply(5))), None)]
+    page = png(tmp_path / "slide.png")
+    monkeypatch.setattr(run_eval, "visual_files", lambda *a, **k: [page])
+    (tmp_path / "kw-run.json").write_text(json.dumps({"suite": "portable", "tasks": {"pc-10-personal-ai-slide": {}}}))
+    (tmp_path / ".records" / "pc-10-personal-ai-slide").mkdir(parents=True)
+    run_eval.vision(tmp_path, "portable", "qwen-vl")
+    saved = json.loads((tmp_path / ".records" / "pc-10-personal-ai-slide" / "vision.json").read_text(encoding="utf-8"))
+    assert saved["model"] == "qwen-vl" and saved["scores"]["formatting"] == 5
+
+
+def test_an_openai_vision_judge_is_checked_for_images_before_it_scores(endpoint, monkeypatch):  # noqa: F811
+    import anthropic
+
+    client = vj.make_client("qwen-vl", endpoint["env"])
+    endpoint["replies"] = [(200, seeing("{}"), None)]
+    vj.check_vision_model(client)  # names the colour it was shown
+    seed = next(n for n in range(50) if random.Random(n).choice(sorted(vj.PROBE_COLOURS)) != "red")
+    endpoint["replies"] = [(200, reply("Red."), None)]  # a fixed guess fails when the square is another colour
+    with pytest.raises(vj.JudgeError, match="doesn't read images: shown a (green|blue) square, it answered 'Red.'"):
+        vj.check_vision_model(client, random.Random(seed))
+    endpoint["replies"] = [(400, {"error": {"message": "this model does not support image input"}}, None)]
+    with pytest.raises(vj.JudgeError, match="can't be used.*400.*image input"):
+        vj.check_vision_model(client)
+    monkeypatch.setattr(anthropic, "Anthropic", lambda *a, **k: "claude-client")
+    asked = len(endpoint["requests"])
+    vj.check_vision_model(vj.make_client("qwen-vl", {}))  # Claude: no call
+    assert len(endpoint["requests"]) == asked
+
+
+def test_run_eval_refuses_a_vision_judge_that_cant_read_images_before_any_agent_runs(tmp_path, endpoint, monkeypatch,  # noqa: F811
+                                                                                    capsys):
+    import run_eval
+
+    for k, v in endpoint["env"].items():
+        monkeypatch.setenv(k, v)
+    endpoint["replies"] = [(200, reply("I can't see images."), None)]
+    assert run_eval.main(["--grade-only", str(tmp_path), "--judge-backend", "openai", "--judge-model", "text-only",
+                          "--vision"]) == 1
+    assert "doesn't read images" in capsys.readouterr().err and len(endpoint["requests"]) == 1
+
+
+# ---- 3D models ------------------------------------------------------------
+
+def box_glb(path, size=(0.08, 0.16, 0.01), colour=(0.2, 0.4, 0.8, 1)):
+    """A binary glTF holding one box: 8 vertices, 12 triangles, one coloured material."""
+    import struct
+
+    w, h, t = (s / 2 for s in size)
+    pts = [(x, y, z) for x in (-w, w) for y in (-h, h) for z in (-t, t)]
+    faces = [(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1),
+             (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)]
+    vb = b"".join(struct.pack("<3f", *p) for p in pts)
+    ib = b"".join(struct.pack("<3H", *f) for f in faces)
+    binary = vb + ib + b"\0" * (-len(ib) % 4)
+    doc = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+           "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
+           "materials": [{"pbrMetallicRoughness": {"baseColorFactor": list(colour)}}],
+           "buffers": [{"byteLength": len(binary)}],
+           "bufferViews": [{"buffer": 0, "byteLength": len(vb)}, {"buffer": 0, "byteOffset": len(vb), "byteLength": len(ib)}],
+           "accessors": [{"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3",
+                          "min": [-w, -h, -t], "max": [w, h, t]},
+                         {"bufferView": 1, "componentType": 5123, "count": 36, "type": "SCALAR"}]}
+    js = json.dumps(doc).encode()
+    js += b" " * (-len(js) % 4)
+    path.write_bytes(b"glTF" + struct.pack("<II", 2, 12 + 8 + len(js) + 8 + len(binary))
+                     + struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(binary), 0x004E4942) + binary)
+
+
+def test_a_3d_model_is_drawn_from_four_views_fitted_to_the_frame(tmp_path):
+    box_glb(tmp_path / "phone.glb")
+    views = render.render(tmp_path / "phone.glb", tmp_path / "out")
+    assert [v.name for v in views] == ["phone-v01-front.png", "phone-v02-back.png", "phone-v03-side.png",
+                                       "phone-v04-three-quarter-back.png"]
+    front, side = (Image.open(v).convert("RGB") for v in views[::2][:2])
+    box = lambda im: im.point(lambda v: 255 if v < 200 else 0).convert("L").getbbox()  # noqa: E731
+    (l1, t1, r1, b1), (l2, t2, r2, b2) = box(front), box(side)
+    assert (r1 - l1) > 4 * (r2 - l2) and abs((b1 - t1) - (b2 - t2)) < 4  # the face is wide, the edge thin
+    assert front.getpixel((512, 512))[2] > front.getpixel((512, 512))[0]  # the material's blue
+    (tmp_path / "bad.glb").write_bytes(b"not a model")
+    with pytest.raises(render.RenderError, match="not a binary glTF"):
+        render.render(tmp_path / "bad.glb", tmp_path / "out")
+
+
+def test_the_reference_photo_is_shown_first_and_labelled(tmp_path):
+    client = FakeClient()
+    photo, page = png(tmp_path / "photo.png", color=(20, 200, 20)), png(tmp_path / "view.png", color=(220, 20, 20))
+    vj.absolute(client, "model this phone", [page], [photo])
+    content = client.calls[0]["messages"][0]["content"]
+    assert content[0]["text"].startswith("REFERENCE") and content[2]["text"] == "The deliverable:"
+    assert not is_red(content[1]) and is_red(content[3])
