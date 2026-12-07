@@ -191,6 +191,12 @@ def test_nothing_answering_fails_and_skips_the_rest(fake):
     assert [c.text for c in checks[1:]] == ["not checked"] * 3
 
 
+def test_a_url_with_no_scheme_fails_in_one_line_not_a_traceback():
+    checks = cs.run_checks("not-a-url", "qwen")
+    assert checks[0].status == "FAIL" and "nothing answers at not-a-url" in checks[0].text
+    assert [c.text for c in checks[1:]] == ["not checked"] * 3
+
+
 def test_a_key_is_sent_and_a_refusal_names_the_variable(fake, monkeypatch):
     routes = llama_routes()
     routes["/v1/models"] = (401, {"error": "unauthorized"})

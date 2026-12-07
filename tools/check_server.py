@@ -140,9 +140,9 @@ def request(url: str, body: Optional[Dict[str, Any]] = None, key: Optional[str] 
     headers = {"Content-Type": "application/json"} if body is not None else {}
     if key:
         headers["Authorization"] = f"Bearer {key}"
-    req = urllib.request.Request(url, json.dumps(body).encode() if body is not None else None, headers)
     handlers = [urllib.request.ProxyHandler({})] if is_local(url) else []
-    try:
+    try:  # Request() itself rejects a URL with no scheme: the same one-line failure, not a traceback
+        req = urllib.request.Request(url, json.dumps(body).encode() if body is not None else None, headers)
         with urllib.request.build_opener(*handlers).open(req, timeout=timeout) as resp:
             return resp.status, resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
