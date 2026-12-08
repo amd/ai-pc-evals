@@ -1,0 +1,25 @@
+{
+ "any": [
+  "internal/digest::TestBuild",
+  "internal/digest::TestBuildKeepsFileOrderAmongEqualEntries",
+  "internal/digest::TestBuildMatchesTheSlowWayOnSmallInputs",
+  "internal/digest::TestBuildOverManyFilesGrowsLikeNLogK",
+  "internal/digest::TestWrite",
+  "internal/logfile::TestParse",
+  "internal/logfile::TestParseRejectsALineThatGoesBackInTime",
+  "internal/logfile::TestParseRejectsALineWithoutATime",
+  "internal/logfile::TestTook",
+  "internal/logmerge::TestMerge",
+  "internal/logmerge::TestMergeKeepsStreamOrderAmongEqualEntries",
+  "internal/logmerge::TestMergeMatchesTheSlowWayOnSmallInputs",
+  "internal/logmerge::TestMergeOfManyStreamsGrowsLikeNLogK",
+  "internal/logmerge::TestMergeOfNothing",
+  "internal/logmerge::TestMergeUsesTheOrderItIsGiven",
+  "internal/logmerge::TestMergeWithOneLongStreamAndManyShortOnes",
+  "internal/logmerge::TestTopN",
+  "internal/logmerge::TestTopNEdges",
+  "internal/logmerge::TestTopNGrowsLikeNLogLimit",
+  "internal/logmerge::TestTopNKeepsInputOrderAmongEqualEntries",
+  "internal/logmerge::TestTopNMatchesTheSlowWayOnSmallInputs"
+ ]
+}
