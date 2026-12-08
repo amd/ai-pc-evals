@@ -83,11 +83,8 @@ def test_every_pinned_url_maps_to_a_task_and_a_file_name():
     assert all(s["tasks"] and s["name"] for s in index), [s["url"] for s in index if not s["tasks"]]
 
 
-def test_the_volatile_sources_are_kw14s_usgs_geojson_and_opm_calendar():
-    assert len(bf.VOLATILE) == 2 and bf.VOLATILE <= set(bf.KNOWN_CHANGED) <= set(bf.PINS)
-    assert any("format=geojson" in u for u in bf.VOLATILE) and any(u.endswith("holidays.ics") for u in bf.VOLATILE)
-    index = {s["url"]: s for s in cs.source_index()}
-    assert all(index[u]["tasks"] == ["kw-14-downloads-folder"] for u in bf.VOLATILE)
+def test_the_volatile_sources_are_acknowledged_and_pinned():
+    assert bf.VOLATILE <= set(bf.KNOWN_CHANGED) <= set(bf.PINS)
 
 
 def test_extra_sources_and_shared_sources_map_to_every_task(sources):
@@ -113,25 +110,6 @@ def test_drift_classifies_each_source(sources):
     assert r[ACK]["status"] == "changed" and not r[ACK]["fails"]
     assert report["failing"] == 3 and report["impact_needed"]
     assert report["counts"] == {"blocked": 1, "changed": 3, "ok": 2, "unreachable": 1}
-
-
-def test_a_change_the_inputs_mirror_covers_is_information(sources):
-    """The run is safe: the build takes the pinned file from the inputs release. A change it lacks needs action."""
-    mirrored = cs.source_index(task_files=(), mirrored=[bf.PINS[A]])
-    report = run_drift(mirrored, **{B: b"new b"})
-    r = by_url(report)
-    assert r[A]["status"] == "changed" and r[A]["mirrored"] and not r[A]["fails"]
-    assert r[B]["status"] == "changed" and not r[B]["mirrored"] and r[B]["fails"]
-    md = cs.drift_markdown(report)
-    needs, info = md.split("for information", 1)[0], md.split("on the inputs mirror", 1)[1]
-    assert "b.pdf" in needs and "a.csv" not in needs and "a.csv" in info
-    body, _ = cs.issue_body(report, None)
-    assert "- on the inputs mirror: a.csv" in body
-
-
-def test_an_unreachable_mirrored_source_still_fails(sources):
-    r = by_url(run_drift(cs.source_index(task_files=(), mirrored=[bf.PINS[GONE]])))
-    assert r[GONE]["status"] == "unreachable" and r[GONE]["fails"]
 
 
 def test_an_unreachable_acknowledged_source_is_information_too(sources):

@@ -7,7 +7,6 @@ import re
 import pytest
 
 import build_fixtures as bf
-from kwengine import workspace
 
 SRC = bf.Source("query.csv", "https://example.invalid/query.csv", "public domain")
 
@@ -40,15 +39,67 @@ def test_verify_pin_names_both_ways_forward(tmp_path, cache):
     assert "update PINS" in msg  # how to adopt the new file
 
 
-def test_known_changed_sources_are_pinned_and_called_out(tmp_path):
-    usgs = next(u for u in bf.KNOWN_CHANGED if "earthquake.usgs.gov" in u and "format=csv" in u)
-    noaa = next(u for u in bf.KNOWN_CHANGED if "co2_data_mlo.png" in u)
-    for url in (usgs, noaa):
-        assert url in bf.PINS
+def test_known_changed_sources_are_called_out(tmp_path, monkeypatch):
+    monkeypatch.setitem(bf.KNOWN_CHANGED, SRC.url, "revised upstream")
     f = tmp_path / "x"
     f.write_bytes(b"new")
     with pytest.raises(bf.PinMismatchError, match="known to change"):
-        bf.verify_pin(f, bf.Source("query.csv", usgs, "pd"), bf.PINS[usgs])
+        bf.verify_pin(f, SRC, sha(b"old"))
+
+
+USGS_GEOJSON = ("https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&starttime=2024-01-01"
+                "&endtime=2024-02-01&minmagnitude=4.5")
+OPM_ICS = "https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/holidays.ics"
+
+
+def _geojson(generated):
+    return (b'{"type":"FeatureCollection","metadata":{"generated":%d,"count":1},'
+            b'"features":[{"properties":{"time":1706744597478,"generated":5}}]}' % generated)
+
+
+def _ics(stamp, uids):
+    events = b"".join(b"BEGIN:VEVENT\r\nDTSTAMP:%s\r\nDTSTART;VALUE=DATE:2021010%d\r\nSUMMARY:Day %d\r\n"
+                      b"UID:%s\r\nEND:VEVENT\r\n" % (stamp, n, n, uid) for n, uid in enumerate(uids))
+    return b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" + events + b"END:VCALENDAR\r\n"
+
+
+@pytest.mark.parametrize("url, first, second", [
+    (USGS_GEOJSON, _geojson(1796669964000), _geojson(1796756364000)),
+    (OPM_ICS, _ics(b"20261207T163732Z", [b"6a8b3a06-1", b"e6384069-2"]),
+     _ics(b"20261208T091500Z", [b"249ea213-3", b"0b1c2d3e-4"])),
+])
+def test_two_downloads_of_a_stamped_source_normalize_to_the_same_bytes(tmp_path, url, first, second):
+    from kwengine.workspace import normalize_download
+
+    assert url in bf.PINS and url not in bf.KNOWN_CHANGED
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.write_bytes(first)
+    b.write_bytes(second)
+    normalize_download(url, a)
+    normalize_download(url, b)
+    assert a.read_bytes() == b.read_bytes() != first
+    once = a.read_bytes()
+    normalize_download(url, a)
+    assert a.read_bytes() == once  # normalizing a normalized file changes nothing
+
+
+def test_the_calendar_keeps_a_distinct_uid_per_event_and_the_geojson_only_loses_its_export_time(tmp_path):
+    from kwengine.workspace import normalize_download
+
+    ics = tmp_path / "holidays.ics"
+    ics.write_bytes(_ics(b"20261207T163732Z", [b"x", b"x", b"x"]))
+    normalize_download(OPM_ICS, ics)
+    uids = re.findall(rb"UID:(\S+)", ics.read_bytes())
+    assert len(uids) == len(set(uids)) == 3
+    geo = tmp_path / "query.geojson"
+    geo.write_bytes(_geojson(1796669964000))
+    normalize_download(USGS_GEOJSON, geo)
+    data = json.loads(geo.read_bytes())
+    assert data["metadata"]["generated"] != 1796669964000 and data["features"][0]["properties"]["generated"] == 5
+    other = tmp_path / "other.ics"
+    other.write_bytes(_ics(b"20261207T163732Z", [b"x"]))
+    normalize_download("https://example.org/holidays.ics", other)  # only the listed publishers' files
+    assert other.read_bytes() == _ics(b"20261207T163732Z", [b"x"])
 
 
 def test_fetch_uses_a_pinned_copy_without_downloading(cache, monkeypatch):
@@ -184,139 +235,6 @@ def test_fetch_ignores_a_mirror_copy_with_the_wrong_bytes(tmp_path, cache, monke
     monkeypatch.setattr(bf, "_download", lambda url, dest, attempts=3: dest.write_bytes(b"changed upstream"))
     with pytest.raises(bf.PinMismatchError):
         bf.fetch(SRC)
-
-
-# ---- the inputs release (tools/inputs_mirror.py): a mirror of the files the project may redistribute ---------------
-
-OPEN = bf.Source("chart.png", "https://example.invalid/chart.png",
-                 "US federal government work, public domain (17 USC 105) (NOAA GML)")
-CLOSED = bf.Source("thread.html", "https://example.invalid/thread.html",
-                   "curl mailing-list archive (no license statement) - fetched at build, kept local, never redistributed")
-INPUTS = "https://mirror.example.invalid/inputs/"
-
-
-class NotFound(Exception):
-    def __init__(self):
-        super().__init__("404")
-        self.response = type("R", (), {"status_code": 404})()
-
-
-@pytest.fixture
-def downloads(cache, monkeypatch):
-    """Fake downloads: (the URLs asked for, in order; {url: bytes, or an exception to raise})."""
-    asked, served = [], {}
-    monkeypatch.setenv("KW_INPUTS_URL", INPUTS.rstrip("/"))  # the trailing slash is added
-    monkeypatch.setattr(bf, "MIRROR", None)
-    monkeypatch.setattr(workspace, "_inputs_down", False)
-
-    def download(url, dest, attempts=3, timeout=300):
-        asked.append(url)
-        body = served.get(url, NotFound())
-        if isinstance(body, Exception):
-            raise RuntimeError(f"Could not download {url}") from body
-        dest.write_bytes(body)
-    monkeypatch.setattr(bf, "_download", download)
-    return asked, served
-
-
-def test_every_licence_in_sources_is_decided():
-    """No silent default: a new licence string fails here until LICENCES says whether it may be mirrored."""
-    licences = {s.license for srcs in bf.SOURCES.values() for s in srcs} | {s.license for s in bf.EXTRA_SOURCES}
-    assert not licences - set(bf.LICENCES), f"add these to LICENCES, True or False: {sorted(licences - set(bf.LICENCES))}"
-    assert all(v is True or v is False for v in bf.LICENCES.values())
-    for lic, ok in bf.LICENCES.items():  # what the notices say is never redistributed stays off the mirror
-        if "never redistributed" in lic or "no license" in lic:
-            assert ok is False, lic
-    assert not bf.redistributable(bf.Source("x", "https://example.invalid/x", "a licence nobody decided"))
-    assert bf.redistributable(OPEN) and not bf.redistributable(CLOSED)
-
-
-def test_fetch_takes_a_redistributable_pin_from_the_inputs_release(downloads, monkeypatch):
-    asked, served = downloads
-    pin = sha(b"pinned chart")
-    monkeypatch.setitem(bf.PINS, OPEN.url, pin)
-    served[INPUTS + pin] = b"pinned chart"
-    served[OPEN.url] = b"redrawn chart"
-    assert bf.fetch(OPEN).read_bytes() == b"pinned chart"
-    assert asked == [INPUTS + pin]  # never the publisher
-    assert bf.fetch(OPEN).read_bytes() == b"pinned chart" and len(asked) == 1  # then from the cache
-
-
-@pytest.mark.parametrize("mirror_has", [None, b"other bytes"], ids=["no asset", "other bytes"])
-def test_fetch_falls_through_to_the_publisher(downloads, monkeypatch, mirror_has):
-    asked, served = downloads
-    pin = sha(b"pinned chart")
-    monkeypatch.setitem(bf.PINS, OPEN.url, pin)
-    if mirror_has:
-        served[INPUTS + pin] = mirror_has
-    served[OPEN.url] = b"pinned chart"
-    assert bf.fetch(OPEN).read_bytes() == b"pinned chart"
-    assert asked == [INPUTS + pin, OPEN.url]
-
-
-def test_a_mirror_that_fails_is_asked_once(downloads, monkeypatch, capsys):
-    """A firewall that drops github.com must not cost a timeout per file: after one failure, only publishers."""
-    asked, served = downloads
-    other = bf.Source("other.png", "https://example.invalid/other.png", OPEN.license)
-    for src in (OPEN, other):
-        monkeypatch.setitem(bf.PINS, src.url, sha(src.url.encode()))
-        served[INPUTS + sha(src.url.encode())] = TimeoutError("timed out")
-        served[src.url] = src.url.encode()
-    bf.fetch(OPEN)
-    bf.fetch(other)
-    assert asked == [INPUTS + bf.PINS[OPEN.url], OPEN.url, other.url]
-    assert capsys.readouterr().out.count("did not answer") == 1
-
-
-def test_the_team_mirror_comes_before_the_inputs_release(downloads, tmp_path, monkeypatch):
-    asked, _ = downloads
-    pin = sha(b"pinned chart")
-    monkeypatch.setitem(bf.PINS, OPEN.url, pin)
-    (tmp_path / "mirror" / pin).mkdir(parents=True)
-    (tmp_path / "mirror" / pin / OPEN.name).write_bytes(b"pinned chart")
-    monkeypatch.setattr(bf, "MIRROR", tmp_path / "mirror")
-    assert bf.fetch(OPEN).read_bytes() == b"pinned chart" and asked == []
-
-
-def test_a_pin_that_may_not_be_redistributed_never_asks_the_inputs_release(downloads, monkeypatch):
-    asked, served = downloads
-    monkeypatch.setitem(bf.PINS, CLOSED.url, sha(b"thread"))
-    served[CLOSED.url] = b"thread"
-    assert bf.fetch(CLOSED).read_bytes() == b"thread" and asked == [CLOSED.url]
-
-
-@pytest.mark.parametrize("off", ["", "off", " OFF "])  # Windows' `set KW_INPUTS_URL=` deletes it: "off" works there
-def test_kw_inputs_url_empty_or_off_turns_the_inputs_release_off(downloads, monkeypatch, off):
-    asked, served = downloads
-    monkeypatch.setenv("KW_INPUTS_URL", off)
-    monkeypatch.setitem(bf.PINS, OPEN.url, sha(b"pinned chart"))
-    served[OPEN.url] = b"pinned chart"
-    assert bf.fetch(OPEN).read_bytes() == b"pinned chart" and asked == [OPEN.url]
-
-
-def test_a_pin_mismatch_names_the_inputs_mirror(downloads, monkeypatch):
-    asked, served = downloads
-    monkeypatch.setitem(bf.PINS, OPEN.url, sha(b"pinned chart"))
-    served[OPEN.url] = b"redrawn chart"
-    with pytest.raises(bf.PinMismatchError, match="mirror of pinned inputs") as e:
-        bf.fetch(OPEN)
-    assert INPUTS in str(e.value) and "inputs_mirror.py publish" in str(e.value)
-    monkeypatch.setitem(bf.PINS, CLOSED.url, sha(b"thread"))
-    served[CLOSED.url] = b"edited thread"
-    with pytest.raises(bf.PinMismatchError, match="licence doesn't let the project mirror it"):
-        bf.fetch(CLOSED)
-
-
-def test_download_does_not_wait_after_its_last_try(tmp_path, monkeypatch):
-    """The inputs release is asked once per file: a missing asset must not cost a 5-second pause each."""
-    import requests
-
-    def get(*a, **k):
-        raise requests.ConnectionError("down")
-    monkeypatch.setattr(requests, "get", get)
-    monkeypatch.setattr(bf.time, "sleep", lambda s: pytest.fail("slept after the last try"))
-    with pytest.raises(RuntimeError):
-        bf._download("https://example.invalid/x", tmp_path / "x", attempts=1)
 
 
 def test_export_mirror_copies_cached_originals(tmp_path, cache, monkeypatch):

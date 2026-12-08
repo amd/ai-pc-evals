@@ -166,3 +166,31 @@ def test_sync_input_pins_copies_the_pins_into_a_decrypted_copy(tmp_path, capsys)
     assert (tmp_path / "tasks.json").read_text(encoding="utf-8") == before
     assert "already carries its pin" in capsys.readouterr().out
     assert sync_input_pins.main(["--from"]) == 2  # no folder named: the usage, not a traceback
+
+
+def test_sync_input_pins_moves_an_input_to_its_sources_new_url(tmp_path):
+    import sync_input_pins
+
+    src = bf.SOURCES["kw-12-walmart-dashboard"][0]
+    data = {"suites": {}, "tasks": [{"id": "kw-12-walmart-dashboard", "inputs": [
+        {"path": f"macro/{src.name}", "url": "https://example.org/old.csv", "sha256": "0" * 64}]}]}
+    (tmp_path / "tasks.json").write_text(json.dumps(data), encoding="utf-8")
+    assert sync_input_pins.main(["--from", str(tmp_path)]) == 0
+    moved = load(tmp_path / "tasks.json")["tasks"][0]["inputs"][0]
+    assert moved["url"] == src.url and moved["sha256"] == bf.PINS[src.url]
+
+
+def test_an_alfred_download_is_named_as_fred_names_it(tmp_path):
+    from kwengine.workspace import normalize_download
+
+    url = "https://alfred.stlouisfed.org/graph/alfredgraph.csv?id=RSXFS&cosd=2016-01-01&vintage_date=2026-10-20"
+    f = tmp_path / "RSXFS.csv"
+    f.write_bytes(b"observation_date,RSXFS_20261020\n2016-01-01,387324\n")
+    normalize_download(url, f)
+    assert f.read_bytes() == b"observation_date,RSXFS\n2016-01-01,387324\n"
+    normalize_download(url, f)  # already named: unchanged
+    assert f.read_bytes() == b"observation_date,RSXFS\n2016-01-01,387324\n"
+    other = tmp_path / "other.csv"
+    other.write_bytes(b"observation_date,RSXFS_20261020\n")
+    normalize_download("https://example.org/x.csv", other)  # only ALFRED's files are renamed
+    assert other.read_bytes() == b"observation_date,RSXFS_20261020\n"
