@@ -25,10 +25,12 @@ import os
 import re
 import shutil
 import time
+import urllib.parse
 import urllib.request
+import uuid
 import zipfile
 import zlib
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -114,6 +116,74 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+#: The time written into a normalized download in place of the one its publisher stamps on each copy: the day
+#: the normalized files were pinned.
+NORMALIZED_STAMP = datetime(2026, 12, 7, tzinfo=timezone.utc)
+
+
+def _usgs_geojson(url: str, data: bytes) -> bytes:
+    """USGS writes the time of each export into it (``metadata.generated``, ms since the epoch)."""
+    del url
+    stamp = str(int(NORMALIZED_STAMP.timestamp() * 1000)).encode()
+    return re.sub(rb'^(\{"type":"FeatureCollection","metadata":\{"generated":)\d+',
+                  lambda m: m.group(1) + stamp, data, count=1)
+
+
+def _opm_calendar(url: str, data: bytes) -> bytes:
+    """OPM writes the time of each download (DTSTAMP) and a fresh random UID into every event: the stamp is fixed,
+    and each UID is derived from its event's other lines and place in the calendar."""
+    stamp = NORMALIZED_STAMP.strftime("%Y%m%dT%H%M%SZ").encode()
+    events = iter(range(1 << 30))
+
+    def event(m: "re.Match[bytes]") -> bytes:
+        block = m.group(0)
+        rest = re.sub(rb"(?m)^(?:DTSTAMP|UID):[^\r\n]*\r?\n", b"", block)
+        name = f"{url}#{next(events)}:{hashlib.sha256(rest).hexdigest()}"
+        block = re.sub(rb"(?m)^DTSTAMP:[^\r\n]*", lambda _: b"DTSTAMP:" + stamp, block)
+        return re.sub(rb"(?m)^UID:[^\r\n]*", lambda _: b"UID:" + str(uuid.uuid5(uuid.NAMESPACE_URL, name)).encode(),
+                      block)
+
+    return re.sub(rb"(?s)BEGIN:VEVENT\r?\n.*?END:VEVENT", event, data)
+
+
+ALFRED_CSV = "https://alfred.stlouisfed.org/graph/alfredgraph.csv?"
+
+
+def _alfred_csv(url: str, data: bytes) -> bytes:
+    """FRED's archive (ALFRED) serves a fixed vintage of a series, but heads its column ``<ID>_<YYYYMMDD>``; FRED
+    itself heads it ``<ID>``. The column is renamed back, so the file is the one FRED served that day."""
+    query = urllib.parse.parse_qs(url[len(ALFRED_CSV):])
+    series, vintage = query.get("id", [""])[0], query.get("vintage_date", [""])[0]
+    if not series or not vintage:
+        return data
+    header, newline, rows = data.partition(b"\n")
+    label = f",{series}_{vintage.replace('-', '')}".encode()
+    if not header.rstrip(b"\r").endswith(label):
+        return data
+    return header.replace(label, f",{series}".encode()) + newline + rows
+
+
+#: URL prefix -> what makes the publisher's download the file its pin names: the same bytes on every download, or
+#: the bytes the publisher served when it was pinned. A source's pin is the SHA-256 of the normalized bytes, so every
+#: download (the builder's, the harness's, tools/check_sources.py's) goes through it.
+NORMALIZERS: Dict[str, Callable[[str, bytes], bytes]] = {
+    "https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&": _usgs_geojson,
+    "https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/holidays.ics": _opm_calendar,
+    ALFRED_CSV: _alfred_csv,
+}
+
+
+def normalize_download(url: str, path: Path) -> None:
+    """Rewrite *path*, downloaded from *url*, as the file its pin names (``NORMALIZERS``); other files are left be."""
+    fix = next((f for prefix, f in NORMALIZERS.items() if url.startswith(prefix)), None)
+    if fix is None:
+        return
+    data = path.read_bytes()
+    fixed = fix(url, data)
+    if fixed != data:
+        path.write_bytes(fixed)
+
+
 def _download(url: str, dest: Path) -> None:
     use_os_trust_store()  # a TLS-inspecting corporate proxy's root is in the OS store, not Python's list
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -122,6 +192,7 @@ def _download(url: str, dest: Path) -> None:
     with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_S, **extra) as resp:
         with open(dest, "wb") as out:
             shutil.copyfileobj(resp, out)
+    normalize_download(url, dest)
 
 
 def mirror_dir() -> Optional[Path]:
@@ -143,86 +214,6 @@ def _from_mirror(sha256: str, name: str, cached: Path) -> bool:
         return False
     partial.replace(cached)
     return True
-
-
-#: The project's mirror of the pinned inputs it may redistribute: a GitHub release with one asset per file, named
-#: by its SHA-256 (tools/inputs_mirror.py). KW_INPUTS_URL points elsewhere; empty or "off" turns it off.
-INPUTS_ENV = "KW_INPUTS_URL"
-INPUTS_URL = "https://github.com/amd/ai-pc-evals/releases/download/inputs/"
-_inputs_down = False  # set when the mirror failed other than with a 404: it is not asked again
-
-
-def inputs_url() -> str:
-    """The inputs mirror's URL, ending in '/'; '' when turned off (KW_INPUTS_URL empty or "off": on Windows,
-    `set KW_INPUTS_URL=` deletes the variable, so "off" is the way there)."""
-    url = os.environ.get(INPUTS_ENV, INPUTS_URL).strip()
-    if url.lower() in ("", "off"):
-        return ""
-    return url if url.endswith("/") else url + "/"
-
-
-def _http_status(exc: BaseException) -> Optional[int]:
-    """The HTTP status behind a failed download (requests or urllib, or wrapped in another error), if any."""
-    seen = 0
-    e: Optional[BaseException] = exc
-    while e is not None and seen < 5:
-        code = getattr(getattr(e, "response", None), "status_code", None) or getattr(e, "code", None)
-        if isinstance(code, int):
-            return code
-        e, seen = e.__cause__ or e.__context__, seen + 1
-    return None
-
-
-def from_inputs_mirror(sha256: str, dest: Path, download: Callable[[str, Path], None]) -> bool:
-    """Put the inputs mirror's copy of the file with *sha256* at *dest*, checked; False when the mirror has none
-    (no such asset, a network error, other bytes) or is turned off, and the caller asks the publisher.
-    The caller decides that the file may be mirrored at all."""
-    global _inputs_down
-    base = inputs_url()
-    if not base or _inputs_down:
-        return False
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    part = dest.with_name(dest.name + ".inputs.part")
-    try:
-        download(base + sha256, part)
-    except Exception as exc:  # noqa: BLE001 - any failure here means: ask the publisher
-        part.unlink(missing_ok=True)
-        status = _http_status(exc)
-        if status != 404:  # a missing asset is normal; a mirror that fails otherwise is said once and left alone
-            _inputs_down = True
-            print(f"the inputs mirror {base} did not answer ({status or type(exc).__name__}); "
-                  "downloading from the publishers", flush=True)
-        return False
-    if sha256_file(part) != sha256:
-        part.unlink(missing_ok=True)
-        print(f"the inputs mirror's copy of {sha256} has other bytes; downloading from the publisher", flush=True)
-        return False
-    part.replace(dest)
-    return True
-
-
-def _mirrorable(url: str, sha256: str) -> bool:
-    """Whether *url* at *sha256* may come from the inputs mirror: it is the file PINS pins, and its licence allows
-    redistribution (build_fixtures.redistributable). False when that can't be told."""
-    if build_pin(url) != sha256:
-        return False
-    try:
-        import importlib.util
-        import sys
-
-        bf = sys.modules.get("build_fixtures")
-        if bf is None:
-            spec = importlib.util.spec_from_file_location("build_fixtures", KW_DIR / "build_fixtures.py")
-            bf = importlib.util.module_from_spec(spec)
-            sys.modules["build_fixtures"] = bf
-            try:
-                spec.loader.exec_module(bf)
-            except BaseException:
-                sys.modules.pop("build_fixtures", None)
-                raise
-        return bool(bf.redistributable_url(url))
-    except Exception:  # noqa: BLE001 - no licence to go by: never the mirror
-        return False
 
 
 def build_pin(url: str) -> Optional[str]:
@@ -248,8 +239,7 @@ def _mirror_hint(sha256: str, name: str, cached: Path) -> str:
 
 
 def fetch(url: str, sha256: str, name: str, cache_dir: Path) -> Path:
-    """The file at *url*, verified against *sha256*: from the cache, else the team mirror ($KW_MIRROR), else the
-    inputs mirror (a file whose licence allows it; KW_INPUTS_URL), else downloaded from the publisher."""
+    """The file at *url*, verified against *sha256*: from the cache, else the mirror ($KW_MIRROR), else downloaded."""
     cached = cache_dir / sha256 / name
     if cached.is_file():
         actual = sha256_file(cached)
@@ -261,8 +251,6 @@ def fetch(url: str, sha256: str, name: str, cache_dir: Path) -> Path:
         return cached
     cached.parent.mkdir(parents=True, exist_ok=True)
     if _from_mirror(sha256, name, cached):
-        return cached
-    if _mirrorable(url, sha256) and from_inputs_mirror(sha256, cached, _download):
         return cached
     partial = cached.with_name(cached.name + ".part")
     try:
