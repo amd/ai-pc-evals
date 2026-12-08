@@ -54,13 +54,10 @@
   details.uc li::before { content: counter(t); grid-row: 1 / span 2; color: var(--muted); font-size: 14px; text-align: right; }
   details.uc .what { grid-column: 2; color: var(--ink); font-size: 15.5px; }
   details.uc .tid { grid-column: 2; font-size: 12.5px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
-  details.uc .lvl { grid-column: 3; grid-row: 1; font-size: 13px; color: var(--muted); white-space: nowrap; }
-  /* difficulty as a three-bar meter: one bar filled for easy, two for medium, three for hard */
-  .lvl { --b1: #a8893f; --b2: var(--line); --b3: var(--line); }
-  .lvl.medium { --b2: #a8893f; }
-  .lvl.hard { --b2: #a8893f; --b3: #a8893f; }
-  .lvl::before { content: ""; display: inline-block; width: 13px; height: 10px; margin-right: 7px; vertical-align: -1px; print-color-adjust: exact; -webkit-print-color-adjust: exact;
-    background: linear-gradient(var(--b1), var(--b1)) 0 100% / 3px 4px no-repeat, linear-gradient(var(--b2), var(--b2)) 5px 100% / 3px 7px no-repeat, linear-gradient(var(--b3), var(--b3)) 10px 100% / 3px 10px no-repeat; }
+  details.uc .lvl { grid-column: 3; grid-row: 1; font-size: 13px; color: var(--muted); white-space: nowrap; text-align: right; }
+  /* difficulty: a grey word over a short rule, green, yellow or red, like the gold rule under the section numbers */
+  .lvl::after { content: ""; display: block; width: 24px; height: 3px; margin: 3px 0 0 auto; background: var(--c); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .lvl.easy { --c: #2f8550; } .lvl.medium { --c: #c9a000; } .lvl.hard { --c: #b3261e; }
   dl.summary div { display: grid; grid-template-columns: 170px 1fr; gap: 20px; padding: 12px 0; border-bottom: 1px solid var(--line); }
   dl.summary div:last-child { border-bottom: 0; }
   dl.summary dt { color: var(--ink); font-weight: 700; }
