@@ -1,0 +1,280 @@
+diff --git a/.github/script/ci/check_sampler_defaults.py b/.github/script/ci/check_sampler_defaults.py
+new file mode 100644
+index 0000000..1cc5af4
+--- /dev/null
++++ b/.github/script/ci/check_sampler_defaults.py
+@@ -0,0 +1,111 @@
++#!/usr/bin/env python3
++# Copyright © Advanced Micro Devices, Inc., or its affiliates. All rights reserved.
++# Portions of this file consist of AI-generated content.
++"""Fail when a model loader sets a repetition penalty default on the wrong scale.
++
++    check_sampler_defaults.py [--repo <root>]
++
++The sampler (src/common/modules/sampler.cpp) applies three penalties to the
++last repeat_last_n tokens. rep_penalty scales a seen token's logit down (a
++positive logit is divided by it, a negative one multiplied), so 1.0 is neutral. freq_penalty and pre_penalty are subtracted from it (count * freq +
++pre), so 0 is neutral and 1.0 is a large penalty. The dev-kit sampler under
++flm-dev-kit/ uses a different formula in which 1.0 is neutral; values copied
++from it, or chosen as if every penalty were multiplicative, left loaders
++subtracting 1.0 or more per repeat and broke tool calls and copied text.
++
++Every `freq_penalty = <n>`, `pre_penalty = <n>` and `rep_penalty = <n>`
++assignment in src/ (tests excepted) is checked:
++  - freq_penalty / pre_penalty below 0 is an error;
++  - freq_penalty / pre_penalty above 0 is an error unless the same line has a
++    // comment giving its source (for example the model card's
++    presence_penalty), so a reviewer can tell a chosen value from a scale slip;
++  - rep_penalty below 1.0 is an error (it would reward repeats).
++Prints "check_sampler_defaults: error: <path>:<line>: <why>: <text>" per hit
++and exits 1 when there is one.
++
++Standard library and git only. Run by build-and-test.yml's changes job on
++every event; its tests are test_check_sampler_defaults.py.
++"""
++
++from __future__ import annotations
++
++import argparse
++import re
++import subprocess
++import sys
++from pathlib import Path
++from typing import Optional
++
++REPO_ROOT = Path(__file__).resolve().parents[3]
++
++ASSIGN = re.compile(r"\b(freq_penalty|pre_penalty|rep_penalty)\s*=\s*([-+]?(?:\d+\.?\d*|\.\d+))f?\s*;(.*)$")
++SOURCE_DIR = "src/"
++SKIP_DIRS = ("src/test/",)
++SUFFIXES = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx")
++
++
++def scan_text(text: str) -> list[tuple[int, str, str]]:
++    """(line number, why, assignment) for every bad default in text."""
++    hits = []
++    for number, line in enumerate(text.splitlines(), 1):
++        match = ASSIGN.search(line)
++        if not match or "//" in line[:match.start()]:
++            continue  # no assignment, or one inside a comment
++        name, value, rest = match.group(1), float(match.group(2)), match.group(3)
++        found = match.group(0)[:match.end(2) - match.start(0)]
++        if name == "rep_penalty":
++            if value < 1.0:
++                hits.append((number, "rep_penalty scales seen tokens down, 1.0 is neutral; below 1.0 rewards repeats", found))
++        elif value < 0.0:
++            hits.append((number, f"{name} is subtracted, 0 is neutral; below 0 rewards repeats", found))
++        elif value > 0.0 and "//" not in rest:
++            hits.append((number, f"{name} is subtracted, 0 is neutral; a non-zero default needs a "
++                                 "same-line // comment giving its source", found))
++    return hits
++
++
++def tracked_files(repo: Path) -> Optional[list[str]]:
++    try:
++        out = subprocess.run(["git", "-C", str(repo), "ls-files", "-z", "--", SOURCE_DIR], check=True,
++                             capture_output=True).stdout
++    except (OSError, subprocess.CalledProcessError):
++        return None
++    return [p for p in out.decode("utf-8", "surrogateescape").split("\0") if p]
++
++
++def scan_repo(repo: Path) -> tuple[list[str], int]:
++    """(errors, files scanned) for the C/C++ files git tracks under src/ in repo."""
++    files = tracked_files(repo)
++    if files is None:
++        return [f"{repo}: git ls-files failed"], 0
++    errors = []
++    scanned = 0
++    for rel in files:
++        if not rel.endswith(SUFFIXES) or rel.startswith(SKIP_DIRS):
++            continue
++        try:
++            text = (repo / rel).read_text(encoding="utf-8", errors="replace")
++        except OSError:
++            continue  # deleted in the work tree, or a submodule
++        scanned += 1
++        for number, why, found in scan_text(text):
++            errors.append(f"{rel}:{number}: {why}: {found}")
++    return errors, scanned
++
++
++def main(argv: Optional[list[str]] = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
++    parser.add_argument("--repo", type=Path, default=REPO_ROOT)
++    args = parser.parse_args(argv)
++    errors, scanned = scan_repo(args.repo)
++    for err in errors:
++        print(f"check_sampler_defaults: error: {err}")
++    if errors:
++        print(f"check_sampler_defaults: {len(errors)} hit(s); see the docstring", file=sys.stderr)
++        return 1
++    print(f"check_sampler_defaults: ok ({scanned} source files)")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/.github/workflows/build-and-test.yml b/.github/workflows/build-and-test.yml
+index 827bd25..264ea36 100644
+--- a/.github/workflows/build-and-test.yml
++++ b/.github/workflows/build-and-test.yml
+@@ -350,6 +350,11 @@ jobs:
+       - name: Check for internal references
+         run: python3 .github/script/ci/check_internal_refs.py
+ 
++      # Every event: a loader's freq_penalty / pre_penalty default (subtracted,
++      # 0 = neutral) must not be set as if 1.0 were neutral.
++      - name: Check sampler penalty defaults
++        run: python3 .github/script/ci/check_sampler_defaults.py
++
+   # Static checks of the dev kit's CI data (flm-dev-kit/FLM_Xclbin/
+   # kernel_assignment.json and build_units.json, flm-dev-kit/FLM_DLL/
+   # engines.json, the -Bsymbolic-functions link flag, and on a pull request
+diff --git a/docs/docs/instructions/server/request_parameters.md b/docs/docs/instructions/server/request_parameters.md
+index d581004..d5dcf0b 100644
+--- a/docs/docs/instructions/server/request_parameters.md
++++ b/docs/docs/instructions/server/request_parameters.md
+@@ -73,8 +73,7 @@ A request that sends no sampling fields uses the model's own defaults, which dif
+ 
+ | Models | `presence_penalty` at load |
+ |---|---|
+-| `qwen3.5:*`, `qwen3.5-core:*`, `qwen3.6-moe:35b-a3b`, `qwen3.6-moe-core:35b-a3b`, `qwen3.8-mtp:27b`, `qwen3.8-dflash2:27b`, `minicpm-v-4.7:1b` | 1.5 |
+-| `gemma4-it:*`, `gemma4-it-core:*`, `gemma4e-flash:*`, `nemotron3.5-bolt:e4b`, `nemotron3.5-bolt-dflash:e4b`, `nemotron3.5-bolt-dflash-flash:e4b` | 1.0 |
++| `qwen3.5:*`, `qwen3.5-core:*`, `qwen3.5-oga-hipep:*`, `qwen3.6-oga-hipep:*`, `qwen3.6-moe:35b-a3b`, `qwen3.6-moe-core:35b-a3b`, `qwen3.8-mtp:27b`, `qwen3.8-core:27b`, `qwen3.8-dflash2:27b`, `qwen3.8-oga-hipep:27b`, `qwen3.8-flash-next-oga-hipep:125b-a6b`, `minicpm-v-4.7:1b`, `minicpm-ocr:1.0` | 1.5 |
+ | every other model | 0 |
+ 
+ Sending `presence_penalty=0` turns the default off for that request.
+@@ -109,7 +108,7 @@ The [log probabilities](https://fastflowlm.com/docs/instructions/server/openapi/
+ 
+ Penalties only look at the **last 64 tokens the model generated**, unless you set `repeat_last_n`:
+ 
+-- **The prompt doesn't count.** That includes the system prompt, the user's messages and earlier assistant turns you send back in `messages`. A word that appears only in the prompt is not penalised. One exception: when the server continues a conversation it still holds in its KV cache, the end of its previous reply can still be in the window. A request that sends [`seed`](#-seed-and-repeatable-output) always starts with an empty window.
++- **The prompt doesn't count.** That includes the system prompt, the user's messages and earlier assistant turns you send back in `messages`. A word that appears only in the prompt is not penalised. Every request starts with an empty window, including one that continues a conversation the server still holds in its KV cache.
+ - **The window slides.** Once a token falls more than `repeat_last_n` generated tokens back, `presence_penalty` and `frequency_penalty` stop applying to it. With the default of 64, the penalties in a long reply keep the model from repeating itself within a stretch of about 64 tokens, not across the whole reply.
+ 
+ ### Changing the window size
+diff --git a/src/common/AutoModel/modeling_gemma4_12b.cpp b/src/common/AutoModel/modeling_gemma4_12b.cpp
+index bf242e8..9292812 100644
+--- a/src/common/AutoModel/modeling_gemma4_12b.cpp
++++ b/src/common/AutoModel/modeling_gemma4_12b.cpp
+@@ -59,7 +59,7 @@ void Gemma4_12B::load_model(std::string model_path, json model_info, int default
+     config.temperature = 1.0;
+     config.rep_penalty = 1.0;
+     config.freq_penalty = 0.0f;
+-    config.pre_penalty = 1.0f;
++    config.pre_penalty = 0.0f;
+ 
+     this->set_sampler(config);
+     for (size_t i = 0; i < PROFILER_TYPE_NUM; i++) {
+diff --git a/src/common/AutoModel/modeling_gemma4e.cpp b/src/common/AutoModel/modeling_gemma4e.cpp
+index 06178a8..2ae2729 100644
+--- a/src/common/AutoModel/modeling_gemma4e.cpp
++++ b/src/common/AutoModel/modeling_gemma4e.cpp
+@@ -287,7 +287,7 @@ void Gemma4e::load_model(std::string model_path, json model_info, int default_co
+     config.temperature = 1.0;
+     config.rep_penalty = 1.0;
+     config.freq_penalty = 0.0f;
+-    config.pre_penalty = 1.0f;
++    config.pre_penalty = 0.0f;
+ 
+     this->set_sampler(config);
+     for (size_t i = 0; i < PROFILER_TYPE_NUM; i++) {
+diff --git a/src/common/AutoModel/modeling_minicpm_ocr.cpp b/src/common/AutoModel/modeling_minicpm_ocr.cpp
+index fa6f96c..b0e4eeb 100644
+--- a/src/common/AutoModel/modeling_minicpm_ocr.cpp
++++ b/src/common/AutoModel/modeling_minicpm_ocr.cpp
+@@ -32,7 +32,7 @@ void MiniCPM_OCR::load_model(std::string model_path, json model_info, int defaul
+     config.temperature = 0.7;
+     config.rep_penalty = 1.0;
+     config.freq_penalty = 0.0f;
+-    config.pre_penalty = 1.5f;
++    config.pre_penalty = 1.5f;  // as minicpm-v-4.7:1b (at 0 its list reply loops); OCR set passes at 1.5 and 0 (0 = neutral)
+ 
+     this->set_sampler(config);
+     for (size_t i = 0; i < PROFILER_TYPE_NUM; i++) {
+diff --git a/src/common/AutoModel/modeling_minicpm_v.cpp b/src/common/AutoModel/modeling_minicpm_v.cpp
+index 1d43da3..8d90108 100644
+--- a/src/common/AutoModel/modeling_minicpm_v.cpp
++++ b/src/common/AutoModel/modeling_minicpm_v.cpp
+@@ -33,7 +33,7 @@ void MiniCPM_V::load_model(std::string model_path, json model_info, int default_
+     config.temperature = 0.7;
+     config.rep_penalty = 1.0;
+     config.freq_penalty = 0.0f;
+-    config.pre_penalty = 1.5f;
++    config.pre_penalty = 1.5f;  // measured on minicpm-v-4.7:1b: at 0 a list reply loops; OCR, code unchanged (0 = neutral)
+ 
+     this->set_sampler(config);
+     for (size_t i = 0; i < PROFILER_TYPE_NUM; i++) {
+diff --git a/src/common/AutoModel/modeling_qwen3_5_omni.cpp b/src/common/AutoModel/modeling_qwen3_5_omni.cpp
+index 0c66894..f61a64c 100644
+--- a/src/common/AutoModel/modeling_qwen3_5_omni.cpp
++++ b/src/common/AutoModel/modeling_qwen3_5_omni.cpp
+@@ -136,7 +136,7 @@ void Qwen3_5_Omni::load_model(std::string model_path, json model_info, int defau
+     config.temperature = 0.7;
+     config.rep_penalty = 1.0;
+     config.freq_penalty = 0.0f;
+-    config.pre_penalty = 1.5f;
++    config.pre_penalty = 1.5f;  // Qwen model card: presence_penalty 1.5 (subtracted, 0 = neutral)
+     this->set_sampler(config);
+ 
+     this->is_model_loaded = true;
+diff --git a/src/common/AutoModel/modeling_qwen3_5vl.cpp b/src/common/AutoModel/modeling_qwen3_5vl.cpp
+index 1ee598e..9608a83 100644
+--- a/src/common/AutoModel/modeling_qwen3_5vl.cpp
++++ b/src/common/AutoModel/modeling_qwen3_5vl.cpp
+@@ -34,7 +34,7 @@ void Qwen3_5VL::load_model(std::string model_path, json model_info, int default_
+     config.temperature = 0.7;
+     config.rep_penalty = 1.0;
+     config.freq_penalty = 0.0f;
+-    config.pre_penalty = 1.5f;
++    config.pre_penalty = 1.5f;  // Qwen model card: presence_penalty 1.5 (subtracted, 0 = neutral)
+ 
+     this->set_sampler(config);
+     for (size_t i = 0; i < PROFILER_TYPE_NUM; i++) {
+diff --git a/src/common/AutoModel/modeling_qwen3_6_moe.cpp b/src/common/AutoModel/modeling_qwen3_6_moe.cpp
+index b2247e5..548e5f8 100644
+--- a/src/common/AutoModel/modeling_qwen3_6_moe.cpp
++++ b/src/common/AutoModel/modeling_qwen3_6_moe.cpp
+@@ -37,7 +37,7 @@ void Qwen3_6_MOE::load_model(std::string model_path, json model_info, int defaul
+     config.temperature = 0.7;
+     config.rep_penalty = 1.0;
+     config.freq_penalty = 0.0;
+-    config.pre_penalty = 1.5f;
++    config.pre_penalty = 1.5f;  // Qwen model card: presence_penalty 1.5 (subtracted, 0 = neutral)
+ 
+     this->set_sampler(config);
+     for (size_t i = 0; i < PROFILER_TYPE_NUM; i++) {
+diff --git a/src/common/AutoModel/modeling_qwen3_8mtp.cpp b/src/common/AutoModel/modeling_qwen3_8mtp.cpp
+index 939e166..1eb7bf3 100644
+--- a/src/common/AutoModel/modeling_qwen3_8mtp.cpp
++++ b/src/common/AutoModel/modeling_qwen3_8mtp.cpp
+@@ -61,7 +61,7 @@ void Qwen3_8MTP::load_model(std::string model_path, json model_info, int default
+     config.min_p = 0.0;
+     config.temperature = 0.7;
+     config.rep_penalty = 1.0;
+-    config.pre_penalty = 1.5f;
++    config.pre_penalty = 1.5f;  // Qwen model card: presence_penalty 1.5 (subtracted, 0 = neutral)
+ 
+     this->set_sampler(config);
+ 
+diff --git a/src/include/modules/sampler.hpp b/src/include/modules/sampler.hpp
+index 60a2462..21cd3d9 100644
+--- a/src/include/modules/sampler.hpp
++++ b/src/include/modules/sampler.hpp
+@@ -16,8 +16,13 @@
+ /// \param temperature the temperature
+ /// \param top_k the top k
+ /// \param top_p the top p
+-/// \param rep_penalty the rep penalty
+-/// \param freq_penalty the freq penalty
++/// \param rep_penalty lowers the logit of a token seen in the last repeat_last_n (a positive
++///        logit is divided by it, a negative one multiplied); 1.0 is neutral
++/// \param freq_penalty subtracted once per occurrence in that window; 0 is neutral
++/// \param pre_penalty subtracted once from every token in that window; 0 is neutral
++/// \note freq_penalty and pre_penalty are not on the dev kit's scale (there 1.0 is neutral); a
++///       non-zero loader default needs a same-line comment giving its source
++///       (.github/script/ci/check_sampler_defaults.py)
+ typedef struct sampler_config_{
+     int top_k = 40;
+     float top_p = 0.9f;

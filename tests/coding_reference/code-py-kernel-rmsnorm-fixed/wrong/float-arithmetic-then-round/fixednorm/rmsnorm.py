@@ -1,0 +1,63 @@
+"""Fixed-point RMSNorm, one line at a time.
+
+The README's "The fixed-point kernel" spells out the arithmetic step by step.
+"""
+import math
+
+from .qformat import INT16_MAX, INT16_MIN, sat16
+
+MAX_MEAN_SQUARE = 1 << 30
+
+
+def inv_sqrt_q15(m):
+    """`(r, k)` with `r / 2**15` close to `2**(k/2) / sqrt(m)`. See the README."""
+    if not 1 <= m <= MAX_MEAN_SQUARE:
+        raise ValueError(f"the mean square must be 1..2**30, not {m}")
+    bits = m.bit_length()
+    k = bits + (bits & 1)
+    return min(65535, int(32768 * 2 ** (k / 2) / math.sqrt(m))), k
+
+
+def _check_int16(values, what):
+    for value in values:
+        if not INT16_MIN <= value <= INT16_MAX:
+            raise ValueError(f"{what} value {value} is not an int16")
+
+
+def _round(value):
+    whole = math.floor(abs(value) + 0.5)
+    return -whole if value < 0 else whole
+
+
+def _norm(row, gain):
+    mean_square = sum(x * x for x in row) // len(row)
+    if mean_square == 0:
+        return [0] * len(row)
+    scale = 1.0 / math.sqrt(mean_square)
+    return [sat16(_round(x * g * scale)) for x, g in zip(row, gain)]
+
+
+def rmsnorm_row(row, gain):
+    """One line to a new list of int16 values. See the README."""
+    if len(row) == 0:
+        raise ValueError("a row needs at least one value")
+    if len(gain) != len(row):
+        raise ValueError(f"{len(row)} values but {len(gain)} gains")
+    _check_int16(row, "row")
+    _check_int16(gain, "gain")
+    return _norm(row, gain)
+
+
+def rmsnorm_rows(source, gain):
+    """A generator of output lines, one per line of `source`, each line read once and in order. See the README."""
+    if source.width < 1:
+        raise ValueError("the source must be at least one value wide")
+    if len(gain) != source.width:
+        raise ValueError(f"the source is {source.width} wide but there are {len(gain)} gains")
+    _check_int16(gain, "gain")
+    for y in range(source.height):
+        row = source.read_row(y)
+        if len(row) != source.width:
+            raise ValueError(f"row {y} has {len(row)} values, not {source.width}")
+        _check_int16(row, "row")
+        yield _norm(row, gain)

@@ -1,0 +1,6 @@
+"""A small key-value store with replaceable storage backends."""
+from kvstore import backends  # noqa: F401 - importing it registers the built-in backends
+from kvstore.errors import KVError, TransferError, UnknownBackendError
+from kvstore.registry import available, create, register
+
+__all__ = ["KVError", "TransferError", "UnknownBackendError", "available", "create", "register"]

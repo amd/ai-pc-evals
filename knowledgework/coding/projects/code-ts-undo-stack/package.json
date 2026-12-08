@@ -1,0 +1,13 @@
+{
+  "name": "outliner-core",
+  "version": "0.8.0",
+  "private": true,
+  "type": "module",
+  "description": "Document model, editing commands and undo history of the outliner",
+  "scripts": {
+    "test": "node --experimental-strip-types --no-warnings --test \"tests/*.test.ts\""
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

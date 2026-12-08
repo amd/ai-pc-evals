@@ -1,0 +1,300 @@
+diff --git a/docs/spec/file-io-tools-mixin.mdx b/docs/spec/file-io-tools-mixin.mdx
+index fd10590b9c..5952132b63 100644
+--- a/docs/spec/file-io-tools-mixin.mdx
++++ b/docs/spec/file-io-tools-mixin.mdx
+@@ -323,6 +323,12 @@ blind; this makes the agent look at what it is about to change.
+ - **Creating a file needs no read.**
+ - **The record belongs to one agent instance** and lasts as long as it does.
+   Another agent's reads unlock nothing.
++- **An edit already applied this turn is refused.** The same `old_content` and
++  `new_content` on the same file a second time in one turn never runs: when
++  `old_content` sits inside `new_content`, the repeat still matches, and
++  "milk" → "oat milk" twice leaves "oat oat milk". The error says what the
++  repeat would have done. A different edit, another file, or the next turn runs
++  as usual.
+ 
+ The refusal happens before anything is written, and before the confirmation
+ prompt, so nobody is asked to approve an edit that is already going to be
+@@ -336,7 +342,7 @@ there.
+ {
+     "status": "error",
+     "error": str,           # names the file and says to read it
+-    "error_type": "not_read" | "changed_since_read",
++    "error_type": "not_read" | "changed_since_read" | "already_applied",
+     "file_path": str,
+     "executed": False       # stopped before it ran
+ }
+diff --git a/docs/spec/file-search-mixin.mdx b/docs/spec/file-search-mixin.mdx
+index 48df39b673..f194a97029 100644
+--- a/docs/spec/file-search-mixin.mdx
++++ b/docs/spec/file-search-mixin.mdx
+@@ -279,6 +279,9 @@ class FileSearchToolsMixin:
+         different mtime or size. Otherwise the edit is refused before anything
+         is written, and before any confirmation prompt; read the file again
+         to proceed. A file this agent created or already edited needs no read.
++        An edit identical to one already applied to the same file this turn
++        (same old_content and new_content) is refused the same way: when
++        old_content sits inside new_content, a repeat would duplicate text.
+ 
+         old_content must match exactly one location. Matching several is an
+         error, not a first-match replacement: picking one would edit a region
+@@ -346,11 +349,11 @@ class FileSearchToolsMixin:
+                 "file_path": str
+             }
+ 
+-            On a read-first refusal:
++            On a read-first or repeated-edit refusal:
+             {
+                 "status": "error",
+                 "error": str,           # names the file and says to read it
+-                "error_type": "not_read" | "changed_since_read",
++                "error_type": "not_read" | "changed_since_read" | "already_applied",
+                 "file_path": str,
+                 "executed": False,
+                 "operation": "edit_file"
+diff --git a/src/gaia/agents/tools/file_edit.py b/src/gaia/agents/tools/file_edit.py
+index 166746d098..c6ce7e29d2 100644
+--- a/src/gaia/agents/tools/file_edit.py
++++ b/src/gaia/agents/tools/file_edit.py
+@@ -3,7 +3,7 @@
+ # SPDX-License-Identifier: MIT
+ """Shared rules for GAIA's file-changing tools.
+ 
+-Both rules live here so the separate implementations in ``file_io_tools`` and
++The rules live here so the separate implementations in ``file_io_tools`` and
+ ``file_tools`` cannot drift apart.
+ 
+ **Read before edit.** :class:`FileReadRecord` is one agent's record of the
+@@ -12,6 +12,11 @@ file isn't in the record, or when its mtime or size moved since the read.
+ Creating a file needs no read, and what the agent wrote or edited itself stays
+ unlocked.
+ 
++**No repeat within a turn.** An edit identical to one already applied to the
++same file this turn — same ``old_content``, same ``new_content`` — is refused.
++When ``old_content`` sits inside ``new_content`` a repeat still matches, and
++"milk" -> "oat milk" twice leaves "oat oat milk".
++
+ **Match and replace.** Every ``edit_*`` tool routes through
+ :func:`apply_unique_replacement`:
+ 
+@@ -32,7 +37,7 @@ import os
+ import re
+ import stat
+ import threading
+-from typing import Any, Callable, Dict, List, Optional, Tuple
++from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+ 
+ from gaia.agents.base.verification import NOT_EXECUTED
+ from gaia.logger import get_logger
+@@ -65,6 +70,9 @@ AFTER_RADIUS = 2
+ # Similarity a line needs against the probe line to anchor a not-found excerpt.
+ _ANCHOR_THRESHOLD = 0.6
+ 
++# Longest before/after text quoted in a repeated-edit refusal.
++MAX_REPEAT_EXAMPLE_CHARS = 200
++
+ #: A regular file's ``(st_mtime_ns, st_size)``.
+ Stamp = Tuple[int, int]
+ 
+@@ -85,6 +93,21 @@ def stamp_of(file_path: Any) -> Optional[Stamp]:
+     return st.st_mtime_ns, st.st_size
+ 
+ 
++def turn_of(host: Any) -> Any:
++    """``host``'s turn counter; a host with no turns is one long turn."""
++    return getattr(host, "_turn_seq", None)
++
++
++def _repeat_outcome(old_content: str, new_content: str) -> str:
++    """What reapplying the edit would do to the text it wrote, or ""."""
++    if new_content.count(old_content) != 1:
++        return ""
++    again = new_content.replace(old_content, new_content, 1)
++    if len(again) > MAX_REPEAT_EXAMPLE_CHARS:
++        return ""
++    return f"; applying it again would change {new_content!r} to {again!r}"
++
++
+ def _read_required(message: str, file_path: Any, error_type: str) -> Dict[str, Any]:
+     return {
+         **NOT_EXECUTED,
+@@ -110,12 +133,45 @@ class FileReadRecord:
+ 
+     One per agent instance (see :func:`file_read_record`), for the agent's
+     lifetime: another agent's reads say nothing about what this one has seen.
++
++    It also holds the edits applied this turn, so an identical one can be
++    refused (:meth:`repeat_refusal`). That part resets when the turn moves on.
+     """
+ 
+     def __init__(self) -> None:
+         self._seen: Dict[str, Stamp] = {}
++        self._edits: Set[Tuple[str, str, str]] = set()
++        self._edits_turn: Any = None
+         self._lock = threading.Lock()
+ 
++    def note_edit(
++        self, file_path: Any, old_content: str, new_content: str, turn: Any
++    ) -> None:
++        """Record an edit written to ``file_path`` in ``turn``."""
++        with self._lock:
++            if turn != self._edits_turn:
++                self._edits = set()
++                self._edits_turn = turn
++            self._edits.add((_key(file_path), old_content, new_content))
++
++    def repeat_refusal(
++        self, file_path: Any, old_content: str, new_content: str, turn: Any
++    ) -> Optional[Dict[str, Any]]:
++        """Why this edit must not run again, or ``None`` when it wasn't applied yet."""
++        with self._lock:
++            applied = turn == self._edits_turn and (
++                (_key(file_path), old_content, new_content) in self._edits
++            )
++        if not applied:
++            return None
++        return _read_required(
++            f"This exact edit was already applied to {file_path} this turn"
++            f"{_repeat_outcome(old_content, new_content)}. Nothing was written. "
++            "Read the file with read_file to see its current content.",
++            file_path,
++            "already_applied",
++        )
++
+     def note(self, file_path: Any, stamp: Optional[Stamp] = None) -> None:
+         """Record ``file_path`` as seen in state ``stamp`` (default: as it is now).
+ 
+@@ -183,7 +239,7 @@ def read_first_preflight(
+     target_of: Callable[[Dict[str, Any]], Any],
+     verb: str = "editing",
+ ) -> Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]:
+-    """A ``@tool(preflight=...)`` check: refuse a blind change before the prompt.
++    """A ``@tool(preflight=...)`` check: refuse a blind or repeat edit before the prompt.
+ 
+     ``target_of`` maps the call's arguments to the path the tool would change,
+     resolved the way the tool resolves it. The tool body repeats the check,
+@@ -210,7 +266,12 @@ def read_first_preflight(
+             # doesn't reveal whether a file exists there.
+             if validator is not None and validator.is_write_blocked(str(target))[0]:
+                 return None
+-            return file_read_record(host).refusal(target, verb)
++            reads = file_read_record(host)
++            refusal = reads.refusal(target, verb)
++            old, new = tool_args.get("old_content"), tool_args.get("new_content")
++            if refusal is None and isinstance(old, str) and isinstance(new, str):
++                refusal = reads.repeat_refusal(target, old, new, turn_of(host))
++            return refusal
+         except (KeyError, TypeError, ValueError, OSError) as e:
+             # Malformed arguments or an unstat-able path: the tool body reports it.
+             logger.debug("read-first preflight deferred to the tool: %s", e)
+diff --git a/src/gaia/agents/tools/file_io_tools.py b/src/gaia/agents/tools/file_io_tools.py
+index 18ed5e125c..0f951399b9 100644
+--- a/src/gaia/agents/tools/file_io_tools.py
++++ b/src/gaia/agents/tools/file_io_tools.py
+@@ -34,6 +34,7 @@ from gaia.agents.tools.file_edit import (
+     file_read_record,
+     read_first_preflight,
+     stamp_of,
++    turn_of,
+ )
+ from gaia.agents.tools.path_access import missing_file_error, readable_entry
+ from gaia.agents.tools.text_files import match_excerpt, read_text, text_encoding
+@@ -745,7 +746,8 @@ class FileIOToolsMixin:
+ 
+             old_content must match exactly one location. Zero or several matches
+             are errors that carry the file's current content, so a retry does not
+-            need a separate read.
++            need a separate read. Repeating an edit already applied this turn
++            is refused.
+ 
+             Args:
+                 file_path: Path to the file to edit
+@@ -807,7 +809,9 @@ class FileIOToolsMixin:
+                     return _directory_path_error(file_path)
+ 
+                 reads = file_read_record(self)
+-                refusal = reads.refusal(file_path)
++                refusal = reads.refusal(file_path) or reads.repeat_refusal(
++                    file_path, old_content, new_content, turn_of(self)
++                )
+                 if refusal is not None:
+                     return refusal
+ 
+@@ -865,6 +869,7 @@ class FileIOToolsMixin:
+                 with open(file_path, "w", encoding="utf-8", newline="") as f:
+                     f.write(modified_content)
+                 reads.note(file_path)
++                reads.note_edit(file_path, old_content, new_content, turn_of(self))
+ 
+                 # Audit successful edit
+                 detail = (
+@@ -1302,7 +1307,8 @@ class FileIOToolsMixin:
+             Requires a prior read_file. edit_python_file refuses a
+             syntax-breaking edit. old_content must match exactly one
+             location; zero or several matches return the current content,
+-            so a retry needs no re-read.
++            so a retry needs no re-read. Repeating an edit already applied
++            this turn is refused.
+ 
+             Args:
+                 file_path: Path to the file to edit.
+@@ -1358,7 +1364,9 @@ class FileIOToolsMixin:
+                     return missing_file_error(file_path)
+ 
+                 reads = file_read_record(self)
+-                refusal = reads.refusal(path)
++                refusal = reads.refusal(path) or reads.repeat_refusal(
++                    path, old_content, new_content, turn_of(self)
++                )
+                 if refusal is not None:
+                     return refusal
+ 
+@@ -1395,6 +1403,7 @@ class FileIOToolsMixin:
+                 # Write updated content
+                 _write_exact(path, updated_content)
+                 reads.note(path)
++                reads.note_edit(path, old_content, new_content, turn_of(self))
+ 
+                 console = getattr(self, "console", None)
+                 if diff.strip():
+diff --git a/src/gaia/agents/tools/file_tools.py b/src/gaia/agents/tools/file_tools.py
+index 8c84d510e4..f8e40429ce 100644
+--- a/src/gaia/agents/tools/file_tools.py
++++ b/src/gaia/agents/tools/file_tools.py
+@@ -38,6 +38,7 @@ from gaia.agents.tools.file_edit import (
+     file_read_record,
+     read_first_preflight,
+     stamp_of,
++    turn_of,
+ )
+ from gaia.agents.tools.path_access import (
+     missing_file_error,
+@@ -1914,7 +1915,8 @@ class FileSearchToolsMixin:
+             old_content must match exactly one location. Zero or several matches
+             are errors that carry the file's current content, so a retry does not
+             need a separate read. new_content replaces old_content only; to
+-            rewrite the whole file, use write_file.
++            rewrite the whole file, use write_file. Repeating an edit already
++            applied this turn is refused.
+ 
+             Security checks performed:
+             1. Path allowlist validation (PathValidator)
+@@ -1976,7 +1978,9 @@ class FileSearchToolsMixin:
+                     }
+ 
+                 reads = file_read_record(self)
+-                refusal = reads.refusal(resolved_path)
++                refusal = reads.refusal(resolved_path) or reads.repeat_refusal(
++                    resolved_path, old_content, new_content, turn_of(self)
++                )
+                 if refusal is not None:
+                     return {**refusal, "operation": "edit_file"}
+ 
+@@ -2042,6 +2046,7 @@ class FileSearchToolsMixin:
+                 # Write updated content
+                 _write_exact(resolved_path, updated_content)
+                 reads.note(resolved_path)
++                reads.note_edit(resolved_path, old_content, new_content, turn_of(self))
+ 
+                 # Audit the edit
+                 edit_size = len(updated_content.encode("utf-8"))

@@ -1,0 +1,33 @@
+diff --git a/docs/guides/tui.mdx b/docs/guides/tui.mdx
+index 2b252c39b9..6c1415e8a5 100644
+--- a/docs/guides/tui.mdx
++++ b/docs/guides/tui.mdx
+@@ -582,8 +582,9 @@ chip next to it.
+ 
+ The model chip names the chat model from the moment the chat opens, local
+ included: the one the startup check loaded, until the agent reports the model it
+-actually runs. The model you last picked is restored on the next launch; if it
+-can't be, the chat says so in one line and opens the provider picker. See
++actually runs. The model you last picked is restored on the next launch, and the
++status bar says `restoring <model>…` until it is; if it can't be, the chat says
++so in one line and opens the provider picker. See
+ [Your model is remembered](/guides/ai-providers#your-model-is-remembered).
+ 
+ Once setup has installed the flagship as a hub package, the TUI reaches it through
+diff --git a/tui/internal/ui/chat/hints.go b/tui/internal/ui/chat/hints.go
+index 436d84c529..238d2d314b 100644
+--- a/tui/internal/ui/chat/hints.go
++++ b/tui/internal/ui/chat/hints.go
+@@ -175,6 +175,12 @@ func (m ChatModel) statusHints() []hint {
+ 			hint{text: "type ahead", rank: rankAffordance},
+ 			hint{text: "Esc show chat", rank: rankInterrupt},
+ 		)
++	} else if m.startup.inFlight && m.startup.kind == StartupRestore {
++		// Say what the wait is; Esc still cancels a streaming restore turn.
++		hints = append(hints, hint{text: "restoring " + m.startup.model + "…", rank: rankAffordance})
++		if m.streaming {
++			hints = append(hints, hint{text: "Esc cancel", rank: rankInterrupt})
++		}
+ 	} else if m.streaming {
+ 		// Worth advertising exactly when it applies: someone who believes the
+ 		// composer is frozen never tries it.

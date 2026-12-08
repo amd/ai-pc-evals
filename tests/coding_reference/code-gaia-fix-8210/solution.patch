@@ -1,0 +1,196 @@
+diff --git a/src/gaia/ui/routers/providers.py b/src/gaia/ui/routers/providers.py
+index 9284df131a..7e29b52cd5 100644
+--- a/src/gaia/ui/routers/providers.py
++++ b/src/gaia/ui/routers/providers.py
+@@ -172,22 +172,44 @@ def _lemonade(
+ 
+ 
+ def _cloud_error(
+-    provider: str, status: int, body: Dict[str, Any], echo_body: bool = True
++    provider: str,
++    status: int,
++    body: Dict[str, Any],
++    echo_body: bool = True,
++    *,
++    install: bool = False,
+ ) -> ProviderError:
+-    """*echo_body* False for calls that carried a key: Lemonade may echo the request."""
++    """*echo_body* False for calls that carried a key: Lemonade may echo the request.
++
++    *install* is set for ``POST /install``, where a 404 means the endpoint is
++    missing and the version hint is always right. On the auth routes a 404 can
++    also mean the provider was never registered, which needs a registration hint.
++    """
+     name = _NAMES[provider]
+     if status in (401, 403):
+         return ProviderError(f"{name} rejected the key. Check it and try again.", 401)
++    detail = body.get("error")
++    detail = detail if isinstance(detail, dict) else {}
++    message = detail.get("message")
++    error_type = detail.get("type")
+     if status == 404:
+         from gaia.llm.lemonade_launcher import describe_upgrade_hint
+         from gaia.version import LEMONADE_MIN_VERSION
+ 
+-        return ProviderError(
+-            "This Lemonade cannot register cloud providers, so it is older than "
+-            f"v{LEMONADE_MIN_VERSION}, the oldest version GAIA supports. "
+-            f"{describe_upgrade_hint()}",
+-            409,
+-        )
++        if not install and isinstance(message, str) and "is not installed" in message:
++            return ProviderError(
++                f"Lemonade has no cloud provider registered for {name}, so it "
++                "cannot accept a key yet. Open Settings > Model and connect it "
++                "again, then try again.",
++                409,
++            )
++        if install or not error_type or error_type == "not_found":
++            return ProviderError(
++                "This Lemonade cannot register cloud providers, so it is older than "
++                f"v{LEMONADE_MIN_VERSION}, the oldest version GAIA supports. "
++                f"{describe_upgrade_hint()}",
++                409,
++            )
+     if status == 409:
+         from gaia.llm.cloud_keys import env_var_for
+ 
+@@ -197,8 +219,7 @@ def _cloud_error(
+             "the key blank to keep using it.",
+             409,
+         )
+-    detail = (body.get("error") or {}) if isinstance(body.get("error"), dict) else {}
+-    message = (detail.get("message") if echo_body else None) or f"HTTP {status}"
++    message = (message if echo_body else None) or f"HTTP {status}"
+     return ProviderError(f"Lemonade could not configure {name}: {message}.", 502)
+ 
+ 
+@@ -1077,7 +1098,7 @@ def _install(provider: str, body: "ConnectRequest") -> None:
+         },
+     )
+     if status >= 400:
+-        raise _cloud_error(provider, status, result)
++        raise _cloud_error(provider, status, result, install=True)
+ 
+ 
+ # Can restore and persist the last model, so a cross-site GET must not reach it.
+diff --git a/tui/internal/lemonade/cloud.go b/tui/internal/lemonade/cloud.go
+index a1f6edb322..dde345e420 100644
+--- a/tui/internal/lemonade/cloud.go
++++ b/tui/internal/lemonade/cloud.go
+@@ -190,6 +190,14 @@ func Label(provider string) string {
+ 	return provider
+ }
+ 
++// errProviderNotInstalled is Lemonade's 404 for a provider that was never
++// registered. Configure shows the panel remedy; Clear treats it as already
++// cleared so GAIA can still drop its own saved copy.
++var errProviderNotInstalled = errors.New(
++	"Cloud setup is unavailable: Lemonade has no cloud provider registered " +
++		"for this provider yet. Connect it again from this panel, then try again",
++)
++
+ // ErrUnreachable is returned when nothing answered at the Lemonade address, so
+ // a caller that knows Lemonade is not set up yet can say that instead.
+ var ErrUnreachable = errors.New("Lemonade did not respond. Start it, check its address, and retry")
+@@ -199,6 +207,14 @@ type Client struct {
+ 	HTTP    *http.Client
+ }
+ 
++// errorEnvelope is Lemonade's error body shape.
++type errorEnvelope struct {
++	Error struct {
++		Message string `json:"message"`
++		Type    string `json:"type"`
++	} `json:"error"`
++}
++
+ func New(base string) *Client {
+ 	return &Client{ResolveBaseURL(base), &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+ }
+@@ -250,12 +266,27 @@ func (c *Client) request(ctx context.Context, method, path string, data any, res
+ 	}
+ 	defer resp.Body.Close()
+ 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
++		var env errorEnvelope
++		_ = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&env)
+ 		switch resp.StatusCode {
+ 		case 401, 403:
+ 			return fmt.Errorf("Authentication was rejected. Check the Lemonade or provider credential and retry")
+ 		case 404:
+-			return fmt.Errorf("Cloud setup is unavailable: this Lemonade is older than %s, "+
+-				"the oldest version GAIA supports. %s", MinExternalVersion, UpgradeHint)
++			// A 404 from /install means the endpoint is missing, so the server
++			// is older than the cloud API. On the auth routes, Lemonade uses a
++			// 404 for a provider that was never registered, which is a setup
++			// problem, not a version problem.
++			if path != "/install" && strings.Contains(env.Error.Message, "is not installed") {
++				return errProviderNotInstalled
++			}
++			if path == "/install" || env.Error.Type == "" || env.Error.Type == "not_found" {
++				return fmt.Errorf("Cloud setup is unavailable: this Lemonade is older than %s, "+
++					"the oldest version GAIA supports. %s", MinExternalVersion, UpgradeHint)
++			}
++			if env.Error.Message != "" {
++				return fmt.Errorf("Lemonade rejected the operation (HTTP 404): %s", env.Error.Message)
++			}
++			return fmt.Errorf("Lemonade rejected the operation (HTTP 404). Check provider settings and retry")
+ 		case 409:
+ 			return fmt.Errorf("Lemonade has an environment key for this provider. It takes precedence; the pasted key was not saved. Leave the key blank to use it")
+ 		default:
+@@ -381,5 +412,10 @@ func (c *Client) Clear(ctx context.Context, provider string) error {
+ 	if ExternalModeActive() {
+ 		return nil
+ 	}
+-	return c.request(ctx, "DELETE", "/cloud/auth/"+provider, nil, nil)
++	err := c.request(ctx, "DELETE", "/cloud/auth/"+provider, nil, nil)
++	if errors.Is(err, errProviderNotInstalled) {
++		// Lemonade has nothing to clear; GAIA's saved copy still must go.
++		return nil
++	}
++	return err
+ }
+diff --git a/tui/internal/ui/gateway/client.go b/tui/internal/ui/gateway/client.go
+index 92a56dbd18..d377e3bd3c 100644
+--- a/tui/internal/ui/gateway/client.go
++++ b/tui/internal/ui/gateway/client.go
+@@ -217,11 +217,34 @@ func httpError(resp *http.Response, method, url, base string) error {
+ 				"accept a different token at runtime.\nEither keep using that key, "+
+ 				"or unset %s and restart Lemonade.", APIKeyEnv, APIKeyEnv)
+ 	}
+-	if resp.StatusCode == http.StatusNotFound && strings.Contains(url, "cloud") {
+-		return fmt.Errorf(
+-			"Lemonade at %s has no cloud-provider API, so it is older than %s, "+
+-				"the oldest version GAIA supports.\n%s",
+-			base, lemonade.MinExternalVersion, lemonade.UpgradeHint)
++	if resp.StatusCode == http.StatusNotFound {
++		// /install is the endpoint a Lemonade needs to register a cloud
++		// provider at all, so a 404 there means the server is older than the
++		// cloud API.
++		if strings.HasSuffix(url, "/install") {
++			return fmt.Errorf(
++				"Lemonade at %s has no cloud-provider API, so it is older than %s, "+
++					"the oldest version GAIA supports.\n%s",
++				base, lemonade.MinExternalVersion, lemonade.UpgradeHint)
++		}
++		if strings.Contains(url, "cloud") {
++			// Lemonade answers this until POST /install registers a provider:
++			// "Cloud provider 'amd' is not installed. Call POST /v1/install ..."
++			// Its type is invalid_request, so the message is the only marker.
++			if strings.Contains(env.Error.Message, "is not installed") {
++				return fmt.Errorf(
++					"Lemonade at %s has no cloud provider registered for this gateway, "+
++						"so it cannot accept a token yet.\nRun `gaia gateway install`, "+
++						"then try again.", base)
++			}
++			// An empty type is what an older server's 404 body looks like.
++			if env.Error.Type == "" || env.Error.Type == "not_found" {
++				return fmt.Errorf(
++					"Lemonade at %s has no cloud-provider API, so it is older than %s, "+
++						"the oldest version GAIA supports.\n%s",
++					base, lemonade.MinExternalVersion, lemonade.UpgradeHint)
++			}
++		}
+ 	}
+ 	if env.Error.Message != "" {
+ 		return fmt.Errorf("%s failed (HTTP %d): %s", method, resp.StatusCode, env.Error.Message)
