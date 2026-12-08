@@ -1,0 +1,19 @@
+{
+ "any": [
+  "reader::TestAcceptanceFormat",
+  "reader::TestAcceptanceNewAtOnALongRunningLog",
+  "reader::TestAcceptanceReaderKeepsUpOnALongRunningLog",
+  "reader::TestAcceptanceSlowReaderGetsEachLineOnce",
+  "reader::TestFormat",
+  "reader::TestNewAtSkipsEarlierLines",
+  "reader::TestPollFollowsTheLog",
+  "ring::TestAcceptanceLongRunningLog",
+  "ring::TestAcceptanceNumbersAreNeverReused",
+  "ring::TestAcceptanceSinceAfterTwoWraps",
+  "ring::TestAcceptanceZeroCapacityStillPanics",
+  "ring::TestAppendBeforeFull",
+  "ring::TestEmptyLog",
+  "ring::TestNewRejectsZeroCapacity",
+  "ring::TestOldestLinesAreOverwritten"
+ ]
+}

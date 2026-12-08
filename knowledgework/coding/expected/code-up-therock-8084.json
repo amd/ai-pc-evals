@@ -1,0 +1,36 @@
+{
+ "linux": [
+  "build_tools/tests/configure_stage_test.py::ArtifactResolutionTest::test_artifact_and_subproject_resolution",
+  "build_tools/tests/configure_stage_test.py::ArtifactResolutionTest::test_multiple_artifacts",
+  "build_tools/tests/configure_stage_test.py::ArtifactResolutionTest::test_split_database_resolution",
+  "build_tools/tests/configure_stage_test.py::FeatureOrientedResolutionTest::test_hipsolver_resolves_to_solver",
+  "build_tools/tests/configure_stage_test.py::FeatureOrientedResolutionTest::test_hipsparse_resolves_to_sparse",
+  "build_tools/tests/configure_stage_test.py::FeatureOrientedResolutionTest::test_rocblas_resolves_to_blas",
+  "build_tools/tests/configure_stage_test.py::ManifestValidationTest::test_project_mappings_has_valid_features",
+  "build_tools/tests/configure_stage_test.py::RocmSystemsMappingTest::test_canonical_artifact_not_overridden",
+  "build_tools/tests/configure_stage_test.py::RocmSystemsMappingTest::test_hip_maps_to_core_hip",
+  "build_tools/tests/configure_stage_test.py::StageArtifactFilteringTest::test_artifacts_filtered_to_stage",
+  "build_tools/tests/configure_stage_test.py::StageArtifactFilteringTest::test_filter_returns_other_stage_artifacts",
+  "build_tools/tests/configure_stage_test.py::StageArtifactFilteringTest::test_filter_returns_unknown_artifacts",
+  "build_tools/tests/configure_stage_test.py::StageArtifactFilteringTest::test_hipsparse_and_rocsparse_both_sparse",
+  "build_tools/tests/configure_stage_test.py::StageArtifactFilteringTest::test_hipsparselt_resolves_to_sparse",
+  "build_tools/tests/configure_stage_test.py::StageArtifactFilteringTest::test_sparse_subprojects_resolve_to_sparse_feature"
+ ],
+ "win32": [
+  "build_tools/tests/configure_stage_test.py::ArtifactResolutionTest::test_artifact_and_subproject_resolution",
+  "build_tools/tests/configure_stage_test.py::ArtifactResolutionTest::test_multiple_artifacts",
+  "build_tools/tests/configure_stage_test.py::ArtifactResolutionTest::test_split_database_resolution",
+  "build_tools/tests/configure_stage_test.py::FeatureOrientedResolutionTest::test_hipsolver_resolves_to_solver",
+  "build_tools/tests/configure_stage_test.py::FeatureOrientedResolutionTest::test_hipsparse_resolves_to_sparse",
+  "build_tools/tests/configure_stage_test.py::FeatureOrientedResolutionTest::test_rocblas_resolves_to_blas",
+  "build_tools/tests/configure_stage_test.py::ManifestValidationTest::test_project_mappings_has_valid_features",
+  "build_tools/tests/configure_stage_test.py::RocmSystemsMappingTest::test_canonical_artifact_not_overridden",
+  "build_tools/tests/configure_stage_test.py::RocmSystemsMappingTest::test_hip_maps_to_core_hip",
+  "build_tools/tests/configure_stage_test.py::StageArtifactFilteringTest::test_artifacts_filtered_to_stage",
+  "build_tools/tests/configure_stage_test.py::StageArtifactFilteringTest::test_filter_returns_other_stage_artifacts",
+  "build_tools/tests/configure_stage_test.py::StageArtifactFilteringTest::test_filter_returns_unknown_artifacts",
+  "build_tools/tests/configure_stage_test.py::StageArtifactFilteringTest::test_hipsparse_and_rocsparse_both_sparse",
+  "build_tools/tests/configure_stage_test.py::StageArtifactFilteringTest::test_hipsparselt_resolves_to_sparse",
+  "build_tools/tests/configure_stage_test.py::StageArtifactFilteringTest::test_sparse_subprojects_resolve_to_sparse_feature"
+ ]
+}

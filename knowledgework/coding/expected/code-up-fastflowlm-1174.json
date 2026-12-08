@@ -1,0 +1,18 @@
+{
+ "linux": [
+  ".github/script/ci/test_check_sampler_defaults.py::RepoTest::test_flags_loaders_only_under_src",
+  ".github/script/ci/test_check_sampler_defaults.py::RepoTest::test_main_exit_codes",
+  ".github/script/ci/test_check_sampler_defaults.py::RepoTest::test_this_repository_is_clean",
+  ".github/script/ci/test_check_sampler_defaults.py::ScanTextTest::test_neutral_and_sourced_pass",
+  ".github/script/ci/test_check_sampler_defaults.py::ScanTextTest::test_reports_line_numbers",
+  ".github/script/ci/test_check_sampler_defaults.py::ScanTextTest::test_scale_slips_hit"
+ ],
+ "win32": [
+  ".github/script/ci/test_check_sampler_defaults.py::RepoTest::test_flags_loaders_only_under_src",
+  ".github/script/ci/test_check_sampler_defaults.py::RepoTest::test_main_exit_codes",
+  ".github/script/ci/test_check_sampler_defaults.py::RepoTest::test_this_repository_is_clean",
+  ".github/script/ci/test_check_sampler_defaults.py::ScanTextTest::test_neutral_and_sourced_pass",
+  ".github/script/ci/test_check_sampler_defaults.py::ScanTextTest::test_reports_line_numbers",
+  ".github/script/ci/test_check_sampler_defaults.py::ScanTextTest::test_scale_slips_hit"
+ ]
+}

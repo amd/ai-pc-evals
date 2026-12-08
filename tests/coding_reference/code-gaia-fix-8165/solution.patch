@@ -1,0 +1,66 @@
+diff --git a/src/gaia/agents/base/agent.py b/src/gaia/agents/base/agent.py
+index 1438a9ad80..5125499055 100644
+--- a/src/gaia/agents/base/agent.py
++++ b/src/gaia/agents/base/agent.py
+@@ -769,6 +769,15 @@ TOOLS_REQUIRING_CONFIRMATION = {
+     "forget_everything",
+ }
+ 
++
++def _argument_shape(name: str, param: inspect.Parameter) -> str:
++    """``name (type)`` for a missing-argument error; just the name when untyped."""
++    annotation = param.annotation
++    if annotation is inspect.Parameter.empty:
++        return name
++    return f"{name} ({getattr(annotation, '__name__', annotation)})"
++
++
+ #: Put on a call the user declined, so the model stops instead of rerouting.
+ DECLINED_HINT = (
+     "The user declined this. Do not try to get the same result another way "
+@@ -8452,8 +8461,12 @@ Do NOT wrap conversational replies in JSON.
+         # Check for missing required arguments
+         missing_args = [arg for arg in required_args if arg not in tool_args]
+         if missing_args:
++            wanted = ", ".join(
++                _argument_shape(name, required_args[name]) for name in required_args
++            )
+             error_msg = (
+-                f"Missing required arguments for {tool_name}: {', '.join(missing_args)}"
++                f"Missing required arguments for {tool_name}: {', '.join(missing_args)}. "
++                f"Call it again with every argument filled in: {wanted}."
+             )
+             logger.error(error_msg)
+             # Tagged so callers can tell a malformed call (retryable — the model
+diff --git a/src/gaia/agents/tools/file_tools.py b/src/gaia/agents/tools/file_tools.py
+index a7c4ea0479..c66f300ae9 100644
+--- a/src/gaia/agents/tools/file_tools.py
++++ b/src/gaia/agents/tools/file_tools.py
+@@ -64,6 +64,7 @@ from gaia.agents.tools.workspace_paths import _resolve_target, _workspace_defaul
+ from gaia.filesystem.name_match import fold_name, strip_accents
+ from gaia.logger import get_logger
+ from gaia.security import BackupError
++from gaia.utils.image_formats import IMAGE_EXTENSIONS
+ from gaia.utils.user_folders import documents_dir
+ 
+ logger = get_logger(__name__)
+@@ -2639,6 +2640,19 @@ class FileSearchToolsMixin:
+                         }
+ 
+                 supported_extensions = {".csv", ".tsv", ".xlsx", ".xls"}
++                if fp.suffix.lower() in IMAGE_EXTENSIONS:
++                    return {
++                        "status": "error",
++                        "error": (
++                            f"{fp.name} is an image, not a spreadsheet. If it is "
++                            "attached or indexed, search its text with "
++                            "query_documents. To look at it, call "
++                            "answer_question_about_image with image_path set to "
++                            f"{fp} and question set to what the user asked."
++                        ),
++                        "has_errors": True,
++                        "operation": "analyze_data_file",
++                    }
+                 if fp.suffix.lower() not in supported_extensions:
+                     return {
+                         "status": "error",
