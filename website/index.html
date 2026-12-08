@@ -142,10 +142,12 @@
   .uc .what { grid-column: 2; color: var(--ink); font-size: 15.5px; }
   .uc .tid { grid-column: 2; font-size: 12.5px; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
   .uc .lvl { grid-column: 3; grid-row: 1; font-size: 13px; color: var(--muted); white-space: nowrap; }
-  .lvl::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
-  .lvl.easy::before { background: #4f9a6c; }
-  .lvl.medium::before { background: #c9a33f; }
-  .lvl.hard::before { background: #b0403f; }
+  /* difficulty as a three-bar meter: one bar filled for easy, two for medium, three for hard */
+  .lvl { --b1: #a8893f; --b2: var(--line); --b3: var(--line); }
+  .lvl.medium { --b2: #a8893f; }
+  .lvl.hard { --b2: #a8893f; --b3: #a8893f; }
+  .lvl::before { content: ""; display: inline-block; width: 13px; height: 10px; margin-right: 7px; vertical-align: -1px;
+    background: linear-gradient(var(--b1), var(--b1)) 0 100% / 3px 4px no-repeat, linear-gradient(var(--b2), var(--b2)) 5px 100% / 3px 7px no-repeat, linear-gradient(var(--b3), var(--b3)) 10px 100% / 3px 10px no-repeat; }
   @media (max-width: 640px) {
     .uc-head, .uc summary { grid-template-columns: 24px minmax(0, 1fr) 40px; }
     .uc-head span:last-child, .uc summary span:last-child { display: none; }
