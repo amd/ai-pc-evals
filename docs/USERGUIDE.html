@@ -54,10 +54,11 @@
   details.uc li::before { content: counter(t); grid-row: 1 / span 2; color: var(--muted); font-size: 14px; text-align: right; }
   details.uc .what { grid-column: 2; color: var(--ink); font-size: 15.5px; }
   details.uc .tid { grid-column: 2; font-size: 12.5px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
-  details.uc .lvl { grid-column: 3; grid-row: 1; font-size: 12px; font-weight: 700; padding: 0 8px; border-left: 3px solid; white-space: nowrap; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  .lvl.easy { background: #e7f3ec; color: #1d6b3f; }
-  .lvl.medium { background: #fbf1d9; color: #7d5a00; }
-  .lvl.hard { background: #f9e5e5; color: #8b0304; }
+  details.uc .lvl { grid-column: 3; grid-row: 1; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .lvl::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .lvl.easy::before { background: #4f9a6c; }
+  .lvl.medium::before { background: #c9a33f; }
+  .lvl.hard::before { background: #b0403f; }
   dl.summary div { display: grid; grid-template-columns: 170px 1fr; gap: 20px; padding: 12px 0; border-bottom: 1px solid var(--line); }
   dl.summary div:last-child { border-bottom: 0; }
   dl.summary dt { color: var(--ink); font-weight: 700; }
