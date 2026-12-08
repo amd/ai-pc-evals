@@ -1,0 +1,6 @@
+{
+ "win32": [
+  "tests/unit/agents/test_image_tool_call_guidance.py::test_a_call_with_no_arguments_names_every_argument_to_fill_in",
+  "tests/unit/agents/test_image_tool_call_guidance.py::test_the_spreadsheet_tool_on_an_image_points_to_the_image_tools"
+ ]
+}

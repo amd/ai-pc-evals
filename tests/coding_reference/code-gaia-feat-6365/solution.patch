@@ -1,0 +1,439 @@
+diff --git a/docs/sdk/mixins/tool-mixins.mdx b/docs/sdk/mixins/tool-mixins.mdx
+index 1870af6da3..b332b8b07c 100644
+--- a/docs/sdk/mixins/tool-mixins.mdx
++++ b/docs/sdk/mixins/tool-mixins.mdx
+@@ -220,6 +220,19 @@ which sends a local image to Lemonade's `/v1/3d/generations` endpoint and saves
+ the returned GLB mesh. The selected TRELLIS model must already be downloaded;
+ GAIA does not silently download it.
+ 
++To opt into image variations, initialize the mixin with
++`enable_variation_tools=True`. This adds
++`create_image_variation(image_path, model="Flux-2-Klein-4B", size=None, n=1)`,
++which sends a local PNG to Lemonade's `/v1/images/variations` endpoint (no
++prompt) and saves each of the `n` (1-10) results as its own PNG next to
++generated images. The source image must be inside the agent's allowed folders,
++must be a real PNG (checked by its signature, not its extension) of at most
++20 MiB, and `size` sides are capped at 4096. These checks run before any model
++is loaded or downloaded.
++As with `generate_image`, the model must already be downloaded; only the legacy
++SD models download on demand.
++The same call is available directly as `LemonadeClient.create_image_variation()`.
++
+ **Supported Models:**
+ - **SDXL-Turbo** (default) - Fast, 512x512, ~17s
+ - **SD-Turbo** - Faster, 512x512, ~13s
+diff --git a/docs/sdk/sdks/llm.mdx b/docs/sdk/sdks/llm.mdx
+index a1d9b7c907..507e2f1754 100644
+--- a/docs/sdk/sdks/llm.mdx
++++ b/docs/sdk/sdks/llm.mdx
+@@ -64,7 +64,7 @@ models use `create_client("lemonade", base_url=..., model=...)`.
+ 
+ When the user has set `network_policy` to `local_ai_only`, `LemonadeClient`'s
+ inference methods (`chat_completions`, `completions`, `responses`, `embeddings`,
+-`generate_image`) raise `gaia.llm.local_only.CloudDisabledError` for any model
++`generate_image`, `create_image_variation`) raise `gaia.llm.local_only.CloudDisabledError` for any model
+ Lemonade's catalog doesn't list as local, before sending anything.
+ `create_client("claude")` and `ClaudeProvider` raise it too. Model management
+ (`pull_model`, `load_model`, `delete_model`) is unaffected. The message names the
+diff --git a/docs/spec/llm-client.mdx b/docs/spec/llm-client.mdx
+index d941ebb499..06fd5c723e 100644
+--- a/docs/spec/llm-client.mdx
++++ b/docs/spec/llm-client.mdx
+@@ -44,6 +44,7 @@ The LLM client package provides a unified interface for generating text from mul
+ | `vision()` | ✓ | ✓ |
+ | `generate_image()` | ✓ | ✗ |
+ | `transcribe_audio()` | ✓ | ✗ |
++| `create_image_variation()` | ✓ | ✗ |
+ | `get_performance_stats()` | ✓ | ✓ |
+ | `load_model()` | ✓ | ✗ |
+ | `unload_model()` | ✓ | ✗ |
+@@ -100,6 +101,7 @@ Historical release notes describe the providers that shipped in those releases.
+      - `vision()` - Vision/image understanding
+      - `generate_image()` - Text-to-image generation
+      - `transcribe_audio()` - Speech-to-text from a WAV file
++     - `create_image_variation()` - Variations of an existing PNG
+      - `get_performance_stats()` - Performance statistics
+      - `load_model()` - Load a model
+      - `unload_model()` - Unload current model
+@@ -349,6 +351,18 @@ class LLMClient(ABC):
+         """
+         raise NotSupportedError(self.provider_name, "transcribe_audio")
+ 
++    def create_image_variation(self, image_path: str, **kwargs) -> dict:
++        """
++        Generate variations of an existing PNG, without a prompt.
++
++        Returns:
++            The server response; images are in ``data[].b64_json``
++
++        Note:
++            Only supported by: Lemonade
++        """
++        raise NotSupportedError(self.provider_name, "create_image_variation")
++
+     def get_performance_stats(self) -> dict:
+         """
+         Get performance statistics from the last LLM request.
+diff --git a/src/gaia/llm/base_client.py b/src/gaia/llm/base_client.py
+index 0020ec6317..314b98f2cb 100644
+--- a/src/gaia/llm/base_client.py
++++ b/src/gaia/llm/base_client.py
+@@ -60,6 +60,9 @@ class LLMClient(ABC):
+     def transcribe_audio(self, audio_path: str, **kwargs) -> Any:
+         raise NotSupportedError(self.provider_name, "transcribe_audio")
+ 
++    def create_image_variation(self, image_path: str, **kwargs) -> dict:
++        raise NotSupportedError(self.provider_name, "create_image_variation")
++
+     def get_performance_stats(self) -> dict:
+         raise NotSupportedError(self.provider_name, "get_performance_stats")
+ 
+diff --git a/src/gaia/llm/lemonade_client.py b/src/gaia/llm/lemonade_client.py
+index 2895861238..a50427d83e 100644
+--- a/src/gaia/llm/lemonade_client.py
++++ b/src/gaia/llm/lemonade_client.py
+@@ -3744,6 +3744,64 @@ class OwnedServerProcess:
+         self.kill_tree(get_logger(__name__))
+ 
+ 
++#: Largest source image /images/variations is sent; the file is uploaded whole.
++IMAGE_VARIATION_MAX_BYTES = 20 * 1024 * 1024
++#: Largest output side accepted for a variation; Lemonade's image models are
++#: tuned for 512-1024 and a huge size only fails slowly on the server.
++IMAGE_VARIATION_MAX_SIDE = 4096
++_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
++
++
++def check_image_variation_request(
++    image_path: Union[str, Path], n: int, size: Optional[str]
++) -> Path:
++    """Validate an ``/images/variations`` request; return the image path.
++
++    Reads only the file's size and first 8 bytes, so it is cheap to call before
++    any model load.
++
++    Raises:
++        LemonadeClientError: A missing, oversized or non-PNG file, *n* outside
++            1-10, or a *size* that is not ``WIDTHxHEIGHT`` within
++            ``IMAGE_VARIATION_MAX_SIDE``.
++    """
++    path = Path(image_path).expanduser()
++    if not path.is_file():
++        raise LemonadeClientError(f"Image file does not exist: {path}")
++    if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 10:
++        raise LemonadeClientError(
++            f"Image variations need n between 1 and 10, got {n!r}."
++        )
++    if size is not None:
++        match = re.fullmatch(r"([1-9][0-9]*)x([1-9][0-9]*)", size)
++        if not match:
++            raise LemonadeClientError(
++                f"Image size must be WIDTHxHEIGHT, e.g. 512x512, got {size!r}."
++            )
++        if max(int(match.group(1)), int(match.group(2))) > IMAGE_VARIATION_MAX_SIDE:
++            raise LemonadeClientError(
++                f"Image size {size} is too large; each side must be at most "
++                f"{IMAGE_VARIATION_MAX_SIDE}."
++            )
++    try:
++        file_size = path.stat().st_size
++        if file_size > IMAGE_VARIATION_MAX_BYTES:
++            raise LemonadeClientError(
++                f"Image '{path.name}' is {file_size} bytes; image variations "
++                f"accept at most {IMAGE_VARIATION_MAX_BYTES} bytes."
++            )
++        with path.open("rb") as handle:
++            signature = handle.read(len(_PNG_SIGNATURE))
++    except OSError as exc:
++        raise LemonadeClientError(f"Cannot read image {path}: {exc}") from exc
++    if signature != _PNG_SIGNATURE:
++        raise LemonadeClientError(
++            f"Image variations need a PNG, and '{path.name}' is not one. "
++            "Lemonade's variations endpoint accepts PNG only."
++        )
++    return path
++
++
+ class LemonadeClient:
+     """Client for interacting with the Lemonade server REST API."""
+ 
+@@ -6652,6 +6710,76 @@ class LemonadeClient:
+         except requests.RequestException as exc:
+             raise LemonadeClientError(f"Lemonade 3D request failed: {exc}") from exc
+ 
++    IMAGE_VARIATION_DEFAULT_MODEL = "Flux-2-Klein-4B"
++
++    @guard_inference()
++    def create_image_variation(
++        self,
++        image_path: Union[str, Path],
++        model: str = IMAGE_VARIATION_DEFAULT_MODEL,
++        size: Optional[str] = None,
++        n: int = 1,
++        timeout: int = 900,
++    ) -> Dict[str, Any]:
++        """Generate *n* variations of a PNG with ``POST /images/variations``.
++
++        Args:
++            image_path: Local PNG to vary. Lemonade's variations endpoint
++                accepts PNG only.
++            model: Image model, e.g. ``Flux-2-Klein-4B`` or ``SD-Turbo``.
++            size: Output ``WIDTHxHEIGHT``; Lemonade defaults to ``512x512``.
++            n: Number of variations, 1-10 (Lemonade rejects anything else).
++            timeout: Request timeout in seconds; CPU inference takes minutes.
++
++        Returns:
++            The server reply: ``{"data": [{"b64_json": ...}, ...]}``.
++
++        Raises:
++            LemonadeClientError: Bad arguments, a missing or non-PNG file, or a
++                failed request.
++        """
++        path = check_image_variation_request(image_path, n, size)
++
++        fields: Dict[str, Any] = {
++            "model": model,
++            "n": str(n),
++            "response_format": "b64_json",
++        }
++        if size is not None:
++            fields["size"] = size
++
++        url = f"{self.base_url}/images/variations"
++        self.log.info(f"Creating {n} image variation(s): model={model}, size={size}")
++        try:
++            with path.open("rb") as image_file:
++                response = requests.post(
++                    url,
++                    data=fields,
++                    files={"image": (path.name, image_file, "image/png")},
++                    headers=self._auth_headers(),
++                    timeout=(10, timeout),
++                )
++        except requests.RequestException as exc:
++            raise LemonadeClientError(
++                f"Lemonade image-variation request failed: {exc}"
++            ) from exc
++
++        if response.status_code == 401:
++            raise LemonadeAuthError(
++                "Lemonade returned 401 Unauthorized. Verify LEMONADE_API_KEY."
++            )
++        if response.status_code >= 400:
++            raise LemonadeClientError(
++                f"Lemonade image variation failed ({response.status_code}): "
++                f"{http_body_text(response)[:600]}"
++            )
++        try:
++            return response.json()
++        except ValueError as exc:
++            raise LemonadeClientError(
++                "Lemonade returned a non-JSON reply for image variations."
++            ) from exc
++
+     def list_sd_models(self, show_all: bool = False) -> List[Dict[str, Any]]:
+         """Discover image-generation models served by Lemonade, including TheNoise.
+ 
+diff --git a/src/gaia/llm/providers/lemonade.py b/src/gaia/llm/providers/lemonade.py
+index 9d6659ea2c..8d7bb4c57f 100644
+--- a/src/gaia/llm/providers/lemonade.py
++++ b/src/gaia/llm/providers/lemonade.py
+@@ -917,6 +917,10 @@ class LemonadeProvider(LLMClient):
+         )
+         return asr.transcribe(audio_path, **kwargs)
+ 
++    def create_image_variation(self, image_path: str, **kwargs) -> dict:
++        """Vary a PNG; see :meth:`LemonadeClient.create_image_variation`."""
++        return self._backend.create_image_variation(image_path, **kwargs)
++
+     def get_performance_stats(self) -> dict:
+         if self._backend.cloud_model_provider(self._last_model or DEFAULT_MODEL_NAME):
+             # Server-global stats can belong to a concurrent local or cloud request.
+diff --git a/src/gaia/sd/mixin.py b/src/gaia/sd/mixin.py
+index bc89b707e4..aa5bae68bc 100644
+--- a/src/gaia/sd/mixin.py
++++ b/src/gaia/sd/mixin.py
+@@ -33,7 +33,11 @@ from pathlib import Path
+ from typing import Any, Dict, List, Optional, Tuple
+ 
+ from gaia.agents.base.file_snapshots import SnapshotError, before_change
+-from gaia.llm.lemonade_client import LemonadeClient, LemonadeClientError
++from gaia.llm.lemonade_client import (
++    LemonadeClient,
++    LemonadeClientError,
++    check_image_variation_request,
++)
+ from gaia.llm.lemonade_launcher import describe_client_hint, describe_start_hint
+ from gaia.logger import get_logger
+ 
+@@ -87,6 +91,8 @@ class SDToolsMixin:
+     - generate_image: Generate an image from a text prompt
+     - list_sd_models: List downloaded image models
+     - get_generation_history: Get recent generations from this session
++    - create_image_variation: Vary an existing PNG (opt-in,
++      ``init_sd(enable_variation_tools=True)``)
+ 
+     Attributes:
+         sd_client: LemonadeClient instance for API calls
+@@ -127,6 +133,7 @@ class SDToolsMixin:
+         default_steps: Optional[int] = None,
+         default_cfg: Optional[float] = None,
+         enable_3d_tools: bool = False,
++        enable_variation_tools: bool = False,
+     ) -> None:
+         """
+         Initialize SD tools and register them with the agent.
+@@ -143,6 +150,8 @@ class SDToolsMixin:
+             default_steps: Default inference steps (None = auto: 4 for Turbo, 20 for Base)
+             default_cfg: Default CFG scale (None = auto: 1.0 for Turbo, 7.5 for Base)
+             enable_3d_tools: Register the opt-in image-to-3D tool.
++            enable_variation_tools: Register the opt-in
++                ``create_image_variation`` tool.
+ 
+         Example:
+             # Fast generation with defaults (SDXL-Turbo)
+@@ -175,6 +184,7 @@ class SDToolsMixin:
+         self.sd_default_cfg = default_cfg
+         self.sd_generations = []  # Instance-level list for session history
+         self.sd_enable_3d_tools = enable_3d_tools
++        self.sd_enable_variation_tools = enable_variation_tools
+ 
+         logger.debug(
+             f"SD tools initialized: endpoint={self.sd_client.base_url}/images/generations, output={self.sd_output_dir}"
+@@ -343,8 +353,136 @@ class SDToolsMixin:
+                         )
+                 return result
+ 
++        if self.sd_enable_variation_tools:
++
++            @tool(atomic=True, timeout=1800)
++            def create_image_variation(
++                image_path: str,
++                model: Optional[str] = None,
++                size: Optional[str] = None,
++                n: int = 1,
++            ) -> Dict[str, Any]:
++                """Create variations of an existing PNG image, without a prompt.
++
++                Use when the user asks for variations, alternatives, or other
++                versions of an image they already have.
++
++                Args:
++                    image_path: Path to a local PNG inside the allowed folders.
++                    model: Image model; omit for Flux-2-Klein-4B.
++                    size: Output size as WIDTHxHEIGHT, e.g. 512x512.
++                    n: Number of variations, 1-10.
++
++                Returns:
++                    {"status": "success", "image_paths": [str, ...], ...} or
++                    {"status": "error", "error": str}.
++                """
++                return self._create_image_variation(image_path, model, size, n)
++
+         # Tools are automatically registered by the @tool decorator above.
+ 
++    def _create_image_variation(
++        self,
++        image_path: str,
++        model: Optional[str] = None,
++        size: Optional[str] = None,
++        n: int = 1,
++    ) -> Dict[str, Any]:
++        """Vary *image_path* through Lemonade and save each result as a PNG."""
++        from gaia.agents.tools.path_access import read_access_error
++
++        refusal = read_access_error(self, image_path)
++        if refusal:
++            return refusal
++        try:
++            source = Path(image_path).expanduser().resolve(strict=True)
++        except OSError as exc:
++            return {"status": "error", "error": f"Cannot read image: {exc}"}
++        if not source.is_file():
++            return {"status": "error", "error": f"Image is not a file: {source}"}
++
++        model = model or LemonadeClient.IMAGE_VARIATION_DEFAULT_MODEL
++        # Validate before loading, and download only legacy SD on demand, as
++        # _generate_image does: a bad call must not start a multi-GB download.
++        legacy_sd = model in self.SD_MODELS
++        try:
++            check_image_variation_request(source, n, size)
++            if not legacy_sd and not any(
++                m.get("id") == model for m in self.sd_client.list_sd_models()
++            ):
++                return {
++                    "status": "error",
++                    "error": f"Invalid model '{model}' or model not downloaded. "
++                    "Call list_sd_models() to choose one.",
++                }
++        except LemonadeClientError as exc:
++            return {"status": "error", "error": str(exc)}
++        try:
++            self.sd_client.load_model(
++                model, auto_download=legacy_sd, prompt=False, timeout=600
++            )
++            response = self.sd_client.create_image_variation(
++                source, model=model, size=size, n=n
++            )
++        except LemonadeClientError as exc:
++            logger.error("Image variation failed for %s: %s", model, exc)
++            return {
++                "status": "error",
++                "error": self._describe_client_error(exc, model=model),
++            }
++
++        data = response.get("data") if isinstance(response, dict) else None
++        if not isinstance(data, list) or not data:
++            return {
++                "status": "error",
++                "error": f"{model} returned no variations ({str(response)[:200]})",
++            }
++        images: List[bytes] = []
++        for index, item in enumerate(data, start=1):
++            image_bytes, problem = decode_image_response({"data": [item]})
++            if problem is None:
++                problem = image_problem(image_bytes)
++            if problem is not None:
++                return {
++                    "status": "error",
++                    "error": f"{model} variation {index} is not usable: {problem}",
++                }
++            images.append(image_bytes)
++
++        stem = re.sub(r"[^\w-]", "", source.stem)[:40] or "image"
++        safe_model = re.sub(r"[^\w-]", "", model) or "model"
++        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
++        paths: List[str] = []
++        try:
++            for index, image_bytes in enumerate(images, start=1):
++                digest = hashlib.sha256(image_bytes).hexdigest()[:8]
++                target = (
++                    self.sd_output_dir
++                    / f"variation_{stem}_{safe_model}_{timestamp}_{digest}_{index}.png"
++                ).resolve()
++                if self.sd_output_dir.resolve() not in target.parents:
++                    return {"status": "error", "error": "Unsafe variation output path."}
++                before_change(target, "create_image_variation")
++                target.write_bytes(image_bytes)
++                paths.append(str(target))
++        except (OSError, SnapshotError) as exc:
++            return {
++                "status": "error",
++                "error": f"Could not save variations: {exc}",
++                "image_paths": paths,
++            }
++
++        result = {
++            "status": "success",
++            "image_paths": paths,
++            "source_image": str(source),
++            "model": model,
++            "count": len(paths),
++            "display_message": "Saved " + ", ".join(paths),
++        }
++        self.sd_generations.append({**result, "created_at": datetime.now().isoformat()})
++        return result
++
+     def _generate_image(
+         self,
+         prompt: str,

@@ -392,13 +392,16 @@ UNPREFIXED_TEMP_OK: dict = {}
 
 def temp_folder_prefixes(repo: Path):
     """{(file, prefix)} for every temp folder the code makes (Python mkdtemp/TemporaryDirectory, shell mktemp -d),
-    prefix None when it has none. Tests are left out: they make their own under pytest's tmp_path."""
+    prefix None when it has none. Tests are left out: they make their own under pytest's tmp_path. So are the
+    coding suites' hidden tests, which are other projects' test files and run inside the task's folder."""
     import re
 
     found = set()
     for path in sorted(repo.rglob("*")):
         rel = path.relative_to(repo).as_posix()
         if path.suffix not in (".py", ".sh") or not path.is_file() or rel.split("/")[0] in ("tests", ".git", ".venv", ".claude"):
+            continue
+        if rel.startswith("knowledgework/coding/checks/"):
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         if path.suffix == ".py":

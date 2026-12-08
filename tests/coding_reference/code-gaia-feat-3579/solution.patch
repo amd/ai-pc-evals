@@ -1,0 +1,837 @@
+diff --git a/docs/reference/cli.mdx b/docs/reference/cli.mdx
+index 13bd90c5a2..d304427642 100644
+--- a/docs/reference/cli.mdx
++++ b/docs/reference/cli.mdx
+@@ -2941,6 +2941,74 @@ Most callers should not speak this API directly — the
+ 
+ ---
+ 
++### TUI Event Trace
++
++`--trace` writes down what the agent actually did, so a wrong answer can be
++diagnosed from a file instead of from a screenshot. Every event the TUI receives
++is appended to a JSONL file — one JSON object per line, in arrival order, with
++tool calls carrying **their arguments** and tool results carrying **their
++payloads**.
++
++```bash
++gaia tui --trace                       # ~/.gaia/traces/<timestamp>-<agent>.jsonl
++gaia tui --trace=run.jsonl             # a path you choose
++gaia tui --trace --dev                 # record to a file AND show it on screen
++```
++
++The path is printed on startup (`trace → …`). An unwritable path is a startup
++error, not a warning: a trace that is silently not being written looks exactly
++like an agent that did nothing.
++
++| Flag | Type | Default | Description |
++|------|------|---------|-------------|
++| `--trace` | string | off | Record every agent event to a JSONL file. Bare `--trace` picks `~/.gaia/traces/<timestamp>-<agent>.jsonl`. |
++
++<Note>
++  The path must be **attached** — `--trace=run.jsonl`, not `--trace run.jsonl`.
++  A spaced value is read as a command name (the flag is legal with no value, so
++  it never consumes the next argument); the TUI says so and names the working
++  form.
++</Note>
++
++Each line wraps the event with the two things the payload itself does not carry
++— when it arrived, and where it sits in the run:
++
++```json
++{"at":"2026-09-08T18:39:32.455Z","seq":188,"event":{"type":"tool_call","tool":"find_files","args":{"query":"*.go","scope":"smart"}}}
++{"at":"2026-09-08T18:39:32.547Z","seq":189,"event":{"type":"tool_result","tool":"find_files","data":{"success":true,"summary":"Found 25 result(s)…","summary_truncated":true}}}
++```
++
++A frame the TUI could not parse is still recorded — that is the frame a trace is
++most wanted for. It carries `unparsed` (the raw text) instead of `event`, or
++`unparsed_b64` when the bytes are not valid UTF-8, since encoding those as a
++JSON string would replace each bad byte with `U+FFFD` and lose what went wrong.
++A reader must check all three keys. Events are flushed one at a time, so a run
++that crashes mid-turn still leaves everything it received.
++
++`--trace` and `--dev` are independent: `--dev` chooses what is rendered on
++screen, `--trace` chooses what is written to disk. Use both together to watch a
++run and keep it.
++
++<Note>
++  This records the agent's externally visible behaviour — tool calls, arguments,
++  results, errors, and timings. It does **not** capture prompt size or token
++  accounting, which exist only in the agent's own per-turn recorder
++  (`GAIA_TURN_LOG`).
++</Note>
++
++<Warning>
++  A trace contains verbatim tool results — file contents, shell output, email,
++  whatever the agent read on your behalf. The file is written `0600` under a
++  `0700` directory, but attaching one to a bug report shares all of it. Read it
++  before you send it.
++</Warning>
++
++A launch that fails before the agent says anything (a refused port, an unmet
++precondition) removes its own empty trace rather than leaving a 0-byte file
++behind. `~/.gaia/traces` is never pruned otherwise — delete old runs yourself.
++
++---
++
+ ### Cache Command
+ 
+ Inspect or clear GAIA's on-disk caches (document-Q7 metadata, chat history,
+diff --git a/tui/internal/cli/agents.go b/tui/internal/cli/agents.go
+index ae3c45284b..e350a67ef8 100644
+--- a/tui/internal/cli/agents.go
++++ b/tui/internal/cli/agents.go
+@@ -48,7 +48,15 @@ var runCmd = &cobra.Command{
+ 		"on a model server that is not there. The turn itself is bounded too, so an " +
+ 		"agent that accepts the query and then goes quiet is reported, never waited " +
+ 		"on forever — raise or lower that bound with --timeout.",
+-	Args:         cobra.ExactArgs(1),
++	// ExactArgs(1) alone reports "accepts 1 arg(s), received 2" for
++	// `run <agent> --trace out.jsonl`, which never mentions the flag that
++	// caused it.
++	Args: func(cmd *cobra.Command, args []string) error {
++		if err := traceArgAdvice(args, 1); err != nil {
++			return err
++		}
++		return cobra.ExactArgs(1)(cmd, args)
++	},
+ 	SilenceUsage: true,
+ 	RunE: func(cmd *cobra.Command, args []string) error {
+ 		if err := checkModelSupported(args[0], runModel); err != nil {
+@@ -58,12 +66,20 @@ var runCmd = &cobra.Command{
+ 		if err != nil {
+ 			return err
+ 		}
++		trace, err := openTrace(args[0])
++		if err != nil {
++			return err
++		}
++		defer closeTrace(trace)
+ 		code, err := ui.RunAgent(args[0], runQuery, runModel, dev, runTimeout, ctrl,
+-			bypassPermissions, useClaude, claudeModelArg(), mockAgent)
++			bypassPermissions, useClaude, claudeModelArg(), mockAgent, trace)
+ 		if err != nil {
+ 			return err
+ 		}
+ 		if code != 0 {
++			// Closed explicitly: os.Exit runs no deferred function, so the
++			// trace would never report a recording that stopped early.
++			closeTrace(trace)
+ 			// The failure was already rendered to stderr; exit without letting
+ 			// cobra print a second, less useful message.
+ 			os.Exit(code)
+diff --git a/tui/internal/cli/chat.go b/tui/internal/cli/chat.go
+index e2a2bcc0da..efb8121e23 100644
+--- a/tui/internal/cli/chat.go
++++ b/tui/internal/cli/chat.go
+@@ -25,6 +25,15 @@ var chatCmd = &cobra.Command{
+ 		"(--agent, which uses the transport that agent declares) or by spawning a " +
+ 		"binary directly (--subprocess).",
+ 	SilenceUsage: true,
++	// Everything this command takes is a flag. Without this, a stray argument
++	// was accepted and dropped — and `chat --trace out.jsonl` recorded to the
++	// default path while the file the user named never appeared.
++	Args: func(cmd *cobra.Command, args []string) error {
++		if err := traceArgAdvice(args, 0); err != nil {
++			return err
++		}
++		return cobra.NoArgs(cmd, args)
++	},
+ 	RunE: func(cmd *cobra.Command, args []string) error {
+ 		if agentID != "" && subprocess != "" {
+ 			return fmt.Errorf("--agent and --subprocess are mutually exclusive: pick one")
+@@ -47,37 +56,56 @@ var chatCmd = &cobra.Command{
+ 				}
+ 			}
+ 		}
++		if agentID == "" && subprocess == "" {
++			return fmt.Errorf("one of --agent or --subprocess is required\n\n" +
++				"Usage: gaia tui chat --agent email\n" +
++				"       gaia tui chat --agent email --query \"triage my inbox\"\n" +
++				"       gaia tui chat --subprocess \"./gaia-bash --json-events\"")
++		}
++		// Opened only once the command is known to be runnable, so a refused
++		// launch never announces a trace it is not going to write.
++		trace, err := openTrace(orSubprocess(agentID))
++		if err != nil {
++			return err
++		}
++		defer closeTrace(trace)
+ 		if agentID != "" {
+ 			ctrl, err := controlOptionsForAgentRun(cmd, query != "")
+ 			if err != nil {
+ 				return err
+ 			}
+ 			code, err := ui.RunAgent(agentID, query, chatModel, dev, chatTimeout, ctrl,
+-				bypassPermissions, useClaude, claudeModelArg(), mockAgent)
++				bypassPermissions, useClaude, claudeModelArg(), mockAgent, trace)
+ 			if err != nil {
+ 				return err
+ 			}
+ 			if code != 0 {
++				// Closed explicitly: os.Exit runs no deferred function, so the
++				// trace would never report a recording that stopped early.
++				closeTrace(trace)
+ 				// The failure was already rendered to stderr; exit without
+ 				// letting cobra print a second, less useful message.
+ 				os.Exit(code)
+ 			}
+ 			return nil
+ 		}
+-		if subprocess == "" {
+-			return fmt.Errorf("one of --agent or --subprocess is required\n\n" +
+-				"Usage: gaia tui chat --agent email\n" +
+-				"       gaia tui chat --agent email --query \"triage my inbox\"\n" +
+-				"       gaia tui chat --subprocess \"./gaia-bash --json-events\"")
+-		}
+ 		ctrl, err := controlOptionsFor(cmd)
+ 		if err != nil {
+ 			return err
+ 		}
+-		return ui.RunChat(subprocess, query, dev, ctrl)
++		return ui.RunChat(subprocess, query, dev, ctrl, trace)
+ 	},
+ }
+ 
++// orSubprocess names the run for the default trace filename. --subprocess has
++// no catalog id, so it gets the transport's name rather than another agent's.
++func orSubprocess(agentID string) string {
++	if agentID != "" {
++		return agentID
++	}
++	return "subprocess"
++}
++
+ func init() {
+ 	chatCmd.Flags().StringVar(&agentID, "agent", "", "catalog agent id to chat with (e.g. \"email\")")
+ 	chatCmd.Flags().StringVar(&chatModel, "model", "", "model id override (--agent only; the sidecar default is used when unset)")
+diff --git a/tui/internal/cli/root.go b/tui/internal/cli/root.go
+index b3492b0dc2..901ea15b66 100644
+--- a/tui/internal/cli/root.go
++++ b/tui/internal/cli/root.go
+@@ -5,10 +5,13 @@ import (
+ 	"os"
+ 	"path/filepath"
+ 	"strings"
++	"time"
+ 
+ 	"github.com/spf13/cobra"
+ 
++	"github.com/amd/gaia/tui/internal/catalog"
+ 	"github.com/amd/gaia/tui/internal/client"
++	"github.com/amd/gaia/tui/internal/event"
+ 	"github.com/amd/gaia/tui/internal/ui"
+ )
+ 
+@@ -82,6 +85,67 @@ func binaryName(argv0 string) string {
+ // point that honours it reads the same variable.
+ var mockAgent string
+ 
++// tracePath is --trace's raw value: "" (off), traceAutoPath (bare --trace), or
++// the path the user gave. Resolved by openTrace.
++var tracePath string
++
++// traceAutoPath is what bare --trace parses to: cobra needs a NoOptDefVal for
++// the flag to be legal without a value, and "" already means "off".
++//
++// A WORD, not an unprintable sentinel — pflag prints NoOptDefVal verbatim in
++// --help, so a control character lands in the flag listing. As a side effect
++// `--trace=auto` is the same as bare `--trace`, which is what it reads like.
++// A file genuinely named "auto" is still reachable as `--trace=./auto`.
++const traceAutoPath = "auto"
++
++// traceArgAdvice explains a stray positional that is really a spaced --trace
++// path, and returns nil when --trace does not explain it.
++//
++// want is how many positionals the command legitimately takes. pflag refuses to
++// attach a spaced value to a flag that is legal without one, so
++// `… --trace out.jsonl` leaves out.jsonl as an argument and records to the
++// DEFAULT path — the exact "recording somewhere you did not ask for" this flag
++// exists to remove. Every command that accepts --trace has to say so, not just
++// the root one.
++func traceArgAdvice(args []string, want int) error {
++	if tracePath != traceAutoPath || len(args) <= want {
++		return nil
++	}
++	stray := args[want]
++	return fmt.Errorf(
++		"--trace takes its path attached, not spaced: write --trace=%s "+
++			"(as written, %q was read as an argument, and the trace would have gone "+
++			"to the default path instead)", stray, stray)
++}
++
++// openTrace turns --trace into a writer, or nil when the flag was not passed.
++// agentID names the run in the default filename, so a trace can be told apart
++// from another agent's without opening it.
++//
++// It returns an error rather than warning and continuing: a trace that is not
++// being written is indistinguishable from an agent that did nothing, which is
++// the exact confusion the flag exists to remove.
++func openTrace(agentID string) (*event.TraceWriter, error) {
++	if tracePath == "" {
++		return nil, nil
++	}
++	path := tracePath
++	if path == traceAutoPath {
++		auto, err := event.DefaultTracePath(agentID, time.Now())
++		if err != nil {
++			return nil, err
++		}
++		path = auto
++	}
++	w, err := event.NewTraceWriter(path)
++	if err != nil {
++		return nil, err
++	}
++	// A recorder the user cannot find is a recorder that does not exist.
++	fmt.Fprintf(os.Stderr, "trace → %s\n", w.Path())
++	return w, nil
++}
++
+ var rootCmd = &cobra.Command{
+ 	Use:   defaultBinaryName,
+ 	Short: "GAIA in your terminal",
+@@ -95,10 +159,23 @@ var rootCmd = &cobra.Command{
+ 		if err != nil {
+ 			return err
+ 		}
+-		return ui.RunFlagship(dev, mockAgent, ctrl, bypassPermissions, useClaude, claudeModelArg())
++		trace, err := openTrace(catalog.FlagshipID)
++		if err != nil {
++			return err
++		}
++		defer closeTrace(trace)
++		return ui.RunFlagship(dev, mockAgent, ctrl, bypassPermissions, useClaude, claudeModelArg(), trace)
+ 	},
+ }
+ 
++// closeTrace flushes and closes the trace, reporting a recording that stopped
++// early. Silence here would let a truncated trace read as a complete one.
++func closeTrace(w *event.TraceWriter) {
++	if err := w.Close(); err != nil {
++		fmt.Fprintf(os.Stderr, "trace: %v\n", err)
++	}
++}
++
+ func init() {
+ 	// Empty is cobra's documented opt-out for the Windows Explorer guard. Left
+ 	// at its default, cobra refuses to run and prints "This is a command line
+@@ -110,7 +187,8 @@ func init() {
+ 
+ 	rootCmd.PersistentFlags().BoolVar(&dev, "dev", false,
+ 		"developer mode: show per-turn timings, steps, and tool arguments and output "+
+-			"(agents the TUI spawns itself also log at DEBUG to ~/.gaia/logs/)")
++			"(agents the TUI spawns itself also log at DEBUG to ~/.gaia/logs/). "+
++			"This is what is on SCREEN; --trace writes the same events to a file")
+ 	// Same variable as --dev, hidden: the previous name for this mode. Kept so
+ 	// existing scripts and docs do not break, out of --help so the two spellings
+ 	// never read as two features.
+@@ -158,6 +236,44 @@ func init() {
+ 	// substituted a stand-in.
+ 	rootCmd.PersistentFlags().StringVar(&mockAgent, "mock", "",
+ 		"path to a stand-in agent binary, for tests (overrides the agent being launched)")
++	rootCmd.PersistentFlags().StringVar(&tracePath, "trace", "",
++		"record every agent event — tool calls WITH their arguments, results, errors "+
++			"and timings — to a JSONL file, one event per line, for later inspection. "+
++			"Bare --trace writes ~/.gaia/traces/<timestamp>-<agent>.jsonl; --trace=<path> "+
++			"picks the file (the path must be attached with =, not spaced). Independent "+
++			"of --dev, which shows the same events on screen instead. The file holds "+
++			"whatever the agent read — file contents, shell output, email — so review "+
++			"it before sharing. Does NOT capture prompt size or token accounting — "+
++			"those live only in the agent's own recorder (GAIA_TURN_LOG)")
++	// Without this, bare --trace is a parse error ("flag needs an argument").
++	rootCmd.PersistentFlags().Lookup("trace").NoOptDefVal = traceAutoPath
++	// pflag will not attach a spaced value to a NoOptDefVal flag, so
++	// `--trace out.jsonl` leaves out.jsonl as a positional and would otherwise
++	// be reported as an unknown command — with the real fix nowhere in sight.
++	//
++	// Cobra's own unknown-command path defaults this lazily; the exported
++	// SuggestionsFor does not, and a zero distance matches nothing.
++	rootCmd.SuggestionsMinimumDistance = 2
++	rootCmd.Args = func(cmd *cobra.Command, args []string) error {
++		if len(args) == 0 {
++			return nil
++		}
++		// Cobra's own legacyArgs message, suggestions included — this hook
++		// replaced it, so it owes the same help for an ordinary typo.
++		near := cmd.SuggestionsFor(args[0])
++		// A near-miss is a misspelled COMMAND, not a misplaced path: with
++		// --trace on, `gaia-tui --trace chatt` still has to suggest `chat`.
++		if len(near) == 0 {
++			if err := traceArgAdvice(args, 0); err != nil {
++				return err
++			}
++		}
++		msg := fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())
++		if len(near) > 0 {
++			msg += "\n\nDid you mean this?\n\t" + strings.Join(near, "\n\t")
++		}
++		return fmt.Errorf("%s", msg)
++	}
+ }
+ 
+ // Execute runs the CLI.
+diff --git a/tui/internal/client/factory.go b/tui/internal/client/factory.go
+index 9498733d70..94df242d30 100644
+--- a/tui/internal/client/factory.go
++++ b/tui/internal/client/factory.go
+@@ -5,6 +5,7 @@ import (
+ 
+ 	"github.com/amd/gaia/tui/internal/catalog"
+ 	"github.com/amd/gaia/tui/internal/daemon"
++	"github.com/amd/gaia/tui/internal/event"
+ )
+ 
+ // ForAgentOptions configures the transport built by ForAgent.
+@@ -35,6 +36,11 @@ type ForAgentOptions struct {
+ 	// ClaudeModel picks which Claude model UseClaude uses; empty lets the
+ 	// agent pick its default. Meaningless without UseClaude, and refused.
+ 	ClaudeModel string
++	// Trace records every event the transport receives to a JSONL file
++	// (the TUI's --trace). Nil means tracing is off. Honoured by BOTH
++	// transports: the flagship's is chosen by install state, so tracing only
++	// one of them would leave --trace silently recording nothing.
++	Trace *event.TraceWriter
+ }
+ 
+ // BypassPermissionsFlag is the argument that starts a subprocess agent with
+@@ -80,6 +86,7 @@ func ForAgent(agent catalog.Agent, opts ForAgentOptions) (AgentClient, error) {
+ 			MaxSteps:    opts.MaxSteps,
+ 			Logf:        opts.Logf,
+ 			Interactive: opts.Interactive,
++			Trace:       opts.Trace,
+ 		}), nil
+ 
+ 	case catalog.TransportSubprocess:
+@@ -112,9 +119,9 @@ func ForAgent(agent catalog.Agent, opts ForAgentOptions) (AgentClient, error) {
+ 			args = append(append([]string{}, args...), extra...)
+ 		}
+ 		if agent.CanonicalEvents {
+-			return NewCanonicalSubprocessClient(bin, args, opts.Dev), nil
++			return NewCanonicalSubprocessClient(bin, args, opts.Dev).WithTrace(opts.Trace), nil
+ 		}
+-		return NewSubprocessClient(bin, args, opts.Dev), nil
++		return NewSubprocessClient(bin, args, opts.Dev).WithTrace(opts.Trace), nil
+ 
+ 	default:
+ 		return nil, fmt.Errorf(
+diff --git a/tui/internal/client/sse.go b/tui/internal/client/sse.go
+index 524e33727a..c5f2d97d38 100644
+--- a/tui/internal/client/sse.go
++++ b/tui/internal/client/sse.go
+@@ -53,6 +53,9 @@ type SSEOptions struct {
+ 	Interactive bool
+ 	// Logf receives progress and best-effort-failure notes. Never given a token.
+ 	Logf func(format string, args ...any)
++	// Trace records every canonical event this client receives, verbatim. Nil
++	// means tracing is off (--trace not passed).
++	Trace *event.TraceWriter
+ }
+ 
+ // SSEClient drives one agent through the GAIA daemon's relay: it ensures the
+@@ -371,6 +374,11 @@ func (s *SSEClient) consume(
+ 		if !ok {
+ 			break
+ 		}
++		// Traced BEFORE parsing, so the file keeps the bytes that actually
++		// arrived and an unparseable frame is recorded rather than lost.
++		if err := s.opts.Trace.Write(payload); err != nil {
++			s.opts.Logf("trace: %v", err)
++		}
+ 		evt := event.ParseCanonicalEvent(payload)
+ 		if malformed, bad := evt.(event.CanonicalMalformedEvent); bad {
+ 			// Visible, but never fatal: one broken frame must not kill the run.
+diff --git a/tui/internal/client/subprocess.go b/tui/internal/client/subprocess.go
+index 8e8ba339b2..371f53ca8c 100644
+--- a/tui/internal/client/subprocess.go
++++ b/tui/internal/client/subprocess.go
+@@ -81,6 +81,9 @@ type SubprocessClient struct {
+ 	// canonical selects the event dialect read off the pipe: the frozen legacy
+ 	// vocabulary (false) or the canonical one (true).
+ 	canonical bool
++	// trace records every event line this client reads, verbatim. Nil means
++	// tracing is off (--trace not passed).
++	trace *event.TraceWriter
+ 
+ 	mu      sync.Mutex
+ 	proc    *procHandle
+@@ -120,6 +123,13 @@ func NewCanonicalSubprocessClient(path string, args []string, debug bool) *Subpr
+ 	return c
+ }
+ 
++// WithTrace records every event line this client reads to w, verbatim. A nil w
++// leaves tracing off. Returns the client so it can be chained onto a constructor.
++func (s *SubprocessClient) WithTrace(w *event.TraceWriter) *SubprocessClient {
++	s.trace = w
++	return s
++}
++
+ // turnState is everything one turn needs, captured under a single lock so it can
+ // never be read while a concurrent cancel is clearing the client's fields.
+ type turnState struct {
+@@ -266,6 +276,17 @@ func (s *SubprocessClient) Send(ctx context.Context, query string) (<-chan inter
+ 				continue
+ 			}
+ 
++			// Traced BEFORE parsing, so the file keeps the bytes that actually
++			// arrived and an unreadable line is recorded rather than lost.
++			//
++			// A failure is not printed HERE: the alt screen owns the terminal
++			// mid-turn, so a raw stderr write would land on top of the UI. The
++			// writer keeps the first failure and Close() reports it once the
++			// event loop has stopped.
++			if terr := s.trace.Write(line); terr != nil && debug {
++				fmt.Fprintf(os.Stderr, "[DEBUG] trace: %v\n", terr)
++			}
++
+ 			var evt interface{}
+ 			var perr error
+ 			if s.canonical {
+diff --git a/tui/internal/event/trace.go b/tui/internal/event/trace.go
+new file mode 100644
+index 0000000000..344c81615b
+--- /dev/null
++++ b/tui/internal/event/trace.go
+@@ -0,0 +1,220 @@
++package event
++
++import (
++	"bufio"
++	"bytes"
++	"encoding/base64"
++	"encoding/json"
++	"fmt"
++	"os"
++	"path/filepath"
++	"strings"
++	"sync"
++	"time"
++	"unicode/utf8"
++)
++
++// TraceWriter appends every canonical event the TUI receives to a JSONL file,
++// verbatim, in arrival order.
++//
++// It exists because the TUI is the only process that sees the whole trajectory:
++// tool calls WITH their arguments and tool results WITH their payloads. The
++// agent-side recorder (src/gaia/agents/base/turn_metrics.py) records neither, so
++// a tool that returns `status: "success"` and zero results reads as a healthy
++// turn there and as a broken one here (#3576).
++//
++// A nil *TraceWriter is the "tracing off" state and every method accepts it, so
++// call sites tap the stream unconditionally.
++type TraceWriter struct {
++	path string
++
++	mu  sync.Mutex
++	f   *os.File
++	buf *bufio.Writer
++	seq int
++	// err is the FIRST write failure. Sticky, and returned by Close: a trace
++	// that stopped recording halfway must not be mistaken for a complete one.
++	err error
++	// fresh records that this open found no existing content, so Close may
++	// remove a file it created and never wrote to. A launch can fail after the
++	// trace opens — a refused port, an unmet precondition — and ~/.gaia/traces
++	// has no rotation, so empty files would just pile up there forever.
++	fresh bool
++	// now is injected by tests. Production leaves it nil and uses time.Now.
++	now func() time.Time
++}
++
++// traceRecord is one line of the trace.
++//
++// At and Seq are the point of the wrapper: ordering and wall-clock time are what
++// make a trajectory analysable, and the SSE payload carries neither. Exactly one
++// of Event / Unparsed / UnparsedB64 is set — the latter two keep a payload the
++// parser could not read, which is precisely the case a trace is most needed for.
++type traceRecord struct {
++	At       string          `json:"at"`
++	Seq      int             `json:"seq"`
++	Event    json.RawMessage `json:"event,omitempty"`
++	Unparsed string          `json:"unparsed,omitempty"`
++	// UnparsedB64 carries a payload that is not valid UTF-8. Encoding a Go
++	// string to JSON replaces every bad byte with U+FFFD, so a subprocess
++	// emitting binary garbage would be recorded as mangled text — losing the
++	// bytes that explain what went wrong.
++	UnparsedB64 string `json:"unparsed_b64,omitempty"`
++}
++
++// NewTraceWriter opens path for appending, creating its parent directory.
++//
++// It fails rather than degrades: a trace nobody can write is the exact silent
++// non-recording this whole feature exists to remove, so the caller must treat
++// this error as fatal to the launch.
++func NewTraceWriter(path string) (*TraceWriter, error) {
++	if strings.TrimSpace(path) == "" {
++		return nil, fmt.Errorf("no trace path was given, so there is nowhere to record")
++	}
++	if dir := filepath.Dir(path); dir != "" {
++		if err := os.MkdirAll(dir, 0o700); err != nil {
++			return nil, fmt.Errorf("cannot create the trace directory %s: %w "+
++				"(pass --trace=<path> to record somewhere writable)", dir, err)
++		}
++	}
++	// Whether this open CREATED the file, so Close can clean up after a launch
++	// that recorded nothing without ever deleting an earlier run's trace.
++	fresh := false
++	if info, statErr := os.Stat(path); os.IsNotExist(statErr) {
++		fresh = true
++	} else if statErr == nil && info.Size() == 0 {
++		fresh = true
++	}
++	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) // #nosec G304 -- the path is the user's own --trace argument
++	if err != nil {
++		return nil, fmt.Errorf("cannot open the trace file %s: %w "+
++			"(pass --trace=<path> to record somewhere writable)", path, err)
++	}
++	return &TraceWriter{path: path, f: f, buf: bufio.NewWriter(f), fresh: fresh}, nil
++}
++
++// Path is where the trace is being written. "" when tracing is off.
++func (t *TraceWriter) Path() string {
++	if t == nil {
++		return ""
++	}
++	return t.path
++}
++
++// Write records one raw event payload as a single JSON line.
++//
++// Flushed per event: a run that crashes or is killed mid-turn must still leave
++// behind everything it had received, which is the run a trace is most wanted for.
++func (t *TraceWriter) Write(raw []byte) error {
++	if t == nil {
++		return nil
++	}
++	t.mu.Lock()
++	defer t.mu.Unlock()
++	if t.f == nil {
++		return t.err
++	}
++
++	t.seq++
++	rec := traceRecord{At: t.timestamp(), Seq: t.seq}
++	// Compact both validates and normalises: a payload that arrived pretty-printed
++	// still has to occupy exactly one line.
++	var compact bytes.Buffer
++	switch {
++	case json.Compact(&compact, raw) == nil:
++		rec.Event = compact.Bytes()
++	case utf8.Valid(raw):
++		rec.Unparsed = string(raw)
++	default:
++		rec.UnparsedB64 = base64.StdEncoding.EncodeToString(raw)
++	}
++
++	line, err := json.Marshal(rec)
++	if err != nil {
++		return t.failLocked(fmt.Errorf("cannot encode trace record %d: %w", t.seq, err))
++	}
++	if _, err := t.buf.Write(append(line, '\n')); err != nil {
++		return t.failLocked(fmt.Errorf("cannot write to the trace file %s: %w", t.path, err))
++	}
++	if err := t.buf.Flush(); err != nil {
++		return t.failLocked(fmt.Errorf("cannot flush the trace file %s: %w", t.path, err))
++	}
++	return nil
++}
++
++// Close flushes and closes the file, returning the first write failure if there
++// was one. Safe to call twice.
++func (t *TraceWriter) Close() error {
++	if t == nil {
++		return nil
++	}
++	t.mu.Lock()
++	defer t.mu.Unlock()
++	if t.f == nil {
++		return t.err
++	}
++	f := t.f
++	t.f = nil
++	if err := t.buf.Flush(); err != nil && t.err == nil {
++		t.err = fmt.Errorf("cannot flush the trace file %s: %w", t.path, err)
++	}
++	if err := f.Close(); err != nil && t.err == nil {
++		t.err = fmt.Errorf("cannot close the trace file %s: %w", t.path, err)
++	}
++	// Nothing was ever recorded and this open created the file: the launch died
++	// before the agent said anything. Leave no 0-byte trace behind.
++	if t.seq == 0 && t.fresh && t.err == nil {
++		if err := os.Remove(t.path); err != nil && !os.IsNotExist(err) {
++			t.err = fmt.Errorf("cannot remove the empty trace file %s: %w", t.path, err)
++		}
++	}
++	return t.err
++}
++
++// failLocked records the first failure and returns it. Caller holds t.mu.
++func (t *TraceWriter) failLocked(err error) error {
++	if t.err == nil {
++		t.err = err
++	}
++	return err
++}
++
++func (t *TraceWriter) timestamp() string {
++	clock := time.Now
++	if t.now != nil {
++		clock = t.now
++	}
++	return clock().UTC().Format(time.RFC3339Nano)
++}
++
++// DefaultTracePath is where a bare --trace records: one file per launch under
++// ~/.gaia/traces, named so runs sort chronologically and name their agent.
++func DefaultTracePath(agentID string, at time.Time) (string, error) {
++	home, err := os.UserHomeDir()
++	if err != nil {
++		return "", fmt.Errorf("cannot locate the home directory to place the trace in: %w "+
++			"(pass --trace=<path> to choose one explicitly)", err)
++	}
++	name := fmt.Sprintf("%s-%s.jsonl", at.Format("20060102-150405"), traceSlug(agentID))
++	return filepath.Join(home, ".gaia", "traces", name), nil
++}
++
++// traceSlug reduces an agent id to something safe in a filename on every
++// platform GAIA ships to.
++func traceSlug(agentID string) string {
++	var b strings.Builder
++	for _, r := range strings.ToLower(strings.TrimSpace(agentID)) {
++		switch {
++		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
++			b.WriteRune(r)
++		case r == '-' || r == '_':
++			b.WriteRune(r)
++		default:
++			b.WriteRune('-')
++		}
++	}
++	if b.Len() == 0 {
++		return "agent"
++	}
++	return b.String()
++}
+diff --git a/tui/internal/ui/app.go b/tui/internal/ui/app.go
+index 1ca8b36b62..ce173fd504 100644
+--- a/tui/internal/ui/app.go
++++ b/tui/internal/ui/app.go
+@@ -17,6 +17,7 @@ import (
+ 	"github.com/amd/gaia/tui/internal/client"
+ 	"github.com/amd/gaia/tui/internal/control"
+ 	"github.com/amd/gaia/tui/internal/daemon"
++	"github.com/amd/gaia/tui/internal/event"
+ 	"github.com/amd/gaia/tui/internal/ui/chat"
+ 	"github.com/amd/gaia/tui/internal/ui/components"
+ 	"github.com/amd/gaia/tui/internal/ui/preflight"
+@@ -45,8 +46,9 @@ func prepareTerminal() {
+ // testing. A non-nil ctrl starts the loopback control API against this very
+ // program. bypassPermissions starts the agent with confirmation prompts off.
+ // useClaude/claudeModel run it against Anthropic's Claude API instead of the
+-// local Lemonade backend.
+-func RunFlagship(dev bool, mockAgent string, ctrl *control.Options, bypassPermissions bool, useClaude bool, claudeModel string) error {
++// local Lemonade backend. A non-nil trace records every agent event to a JSONL
++// file; the caller owns it and closes it after this returns.
++func RunFlagship(dev bool, mockAgent string, ctrl *control.Options, bypassPermissions bool, useClaude bool, claudeModel string, trace *event.TraceWriter) error {
+ 	cat := catalog.NewCatalog()
+ 	if mockAgent != "" {
+ 		cat.SetMockBinary(mockAgent)
+@@ -61,6 +63,7 @@ func RunFlagship(dev bool, mockAgent string, ctrl *control.Options, bypassPermis
+ 	m := root.NewFlagshipModel(*agent, dev).
+ 		WithBypassPermissions(bypassPermissions).
+ 		WithClaude(useClaude, claudeModel).
++		WithTrace(trace).
+ 		WithLocalPreflight(preflight.LocalOptions{
+ 			// The gate has to answer about the binary this launch will actually
+ 			// spawn — with --mock that is the mock, not the name the seed carries.
+@@ -73,7 +76,7 @@ func RunFlagship(dev bool, mockAgent string, ctrl *control.Options, bypassPermis
+ //
+ // subprocess is a command line, so it is split with quoting honoured — a binary
+ // path containing a space must be quoted, not silently torn in two.
+-func RunChat(subprocess string, query string, dev bool, ctrl *control.Options) error {
++func RunChat(subprocess string, query string, dev bool, ctrl *control.Options, trace *event.TraceWriter) error {
+ 	argv, err := client.SplitCommandLine(subprocess)
+ 	if err != nil {
+ 		return fmt.Errorf("invalid --subprocess command: %w", err)
+@@ -85,7 +88,7 @@ func RunChat(subprocess string, query string, dev bool, ctrl *control.Options) e
+ 		return fmt.Errorf("cannot start --subprocess %q: %w", argv[0], err)
+ 	}
+ 
+-	c := client.NewSubprocessClient(bin, argv[1:], dev)
++	c := client.NewSubprocessClient(bin, argv[1:], dev).WithTrace(trace)
+ 	defer c.Close()
+ 
+ 	return run(chat.NewChatModel(c, agentNameFromPath(argv[0]), query, dev), dev, ctrl)
+@@ -207,7 +210,7 @@ func run(model tea.Model, dev bool, ctrl *control.Options) error {
+ // that overrode the binary for one entry point and not the other let a test
+ // spawn the real agent while believing it had substituted a stand-in.
+ // Returns the process exit code.
+-func RunAgent(agentID, query, model string, dev bool, timeout time.Duration, ctrl *control.Options, bypassPermissions bool, useClaude bool, claudeModel, mockAgent string) (int, error) {
++func RunAgent(agentID, query, model string, dev bool, timeout time.Duration, ctrl *control.Options, bypassPermissions bool, useClaude bool, claudeModel, mockAgent string, trace *event.TraceWriter) (int, error) {
+ 	cat := catalog.NewCatalog()
+ 	if mockAgent != "" {
+ 		cat.SetMockBinary(mockAgent)
+@@ -277,6 +280,7 @@ func RunAgent(agentID, query, model string, dev bool, timeout time.Duration, ctr
+ 			BypassPermissions: bypassPermissions,
+ 			UseClaude:         useClaude,
+ 			ClaudeModel:       claudeModel,
++			Trace:             trace,
+ 		})
+ 		if err != nil {
+ 			return 1, err
+@@ -297,7 +301,8 @@ func RunAgent(agentID, query, model string, dev bool, timeout time.Duration, ctr
+ 	m := root.NewFlagshipModel(*agent, dev).
+ 		WithBypassPermissions(bypassPermissions).
+ 		WithClaude(useClaude, claudeModel).
+-		WithModel(model)
++		WithModel(model).
++		WithTrace(trace)
+ 	if err := run(m, dev, ctrl); err != nil {
+ 		return 1, err
+ 	}
+diff --git a/tui/internal/ui/root/model.go b/tui/internal/ui/root/model.go
+index 9ba081d476..871844fdee 100644
+--- a/tui/internal/ui/root/model.go
++++ b/tui/internal/ui/root/model.go
+@@ -9,6 +9,7 @@ import (
+ 
+ 	"github.com/amd/gaia/tui/internal/catalog"
+ 	"github.com/amd/gaia/tui/internal/client"
++	"github.com/amd/gaia/tui/internal/event"
+ 	"github.com/amd/gaia/tui/internal/ui/chat"
+ 	"github.com/amd/gaia/tui/internal/ui/components"
+ 	"github.com/amd/gaia/tui/internal/ui/preflight"
+@@ -60,6 +61,9 @@ type FlagshipModel struct {
+ 	// model overrides the agent's own default (--model). Only a daemon-backed
+ 	// agent can honour it; cli.checkModelSupported refuses it for the rest.
+ 	model string
++	// trace records every agent event to a JSONL file (--trace). Nil when off.
++	// Owned by the caller of RunFlagship, which closes it after the event loop.
++	trace *event.TraceWriter
+ 
+ 	// preflight is the gate currently on screen, nil when there is none.
+ 	preflight *preflight.Model
+@@ -188,6 +192,14 @@ func (m FlagshipModel) WithModel(model string) FlagshipModel {
+ 	return m
+ }
+ 
++// WithTrace records every agent event to w (--trace). The caller keeps
++// ownership and closes w once the event loop has stopped, so a copy of this
++// model made by Bubble Tea can never close the file out from under a live turn.
++func (m FlagshipModel) WithTrace(w *event.TraceWriter) FlagshipModel {
++	m.trace = w
++	return m
++}
++
+ // Init opens the gate immediately. The splash is what is on screen while the
+ // first probe runs, not a screen the user has to dismiss.
+ func (m FlagshipModel) Init() tea.Cmd { return beginCmd() }
+@@ -358,6 +370,7 @@ func (m FlagshipModel) launchAgent(agent catalog.Agent, setupVerified bool) (tea
+ 	c, err := client.ForAgent(agent, client.ForAgentOptions{
+ 		Dev: m.dev, Logf: m.logf, Interactive: true,
+ 		Model:             m.model,
++		Trace:             m.trace,
+ 		BypassPermissions: m.bypassPermissions,
+ 		UseClaude:         m.useClaude,
+ 		ClaudeModel:       m.claudeModel,

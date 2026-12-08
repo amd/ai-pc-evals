@@ -1,0 +1,17 @@
+diff --git a/src/gaia/cli.py b/src/gaia/cli.py
+index f656c28d6f..1aa3e0f815 100644
+--- a/src/gaia/cli.py
++++ b/src/gaia/cli.py
+@@ -4897,7 +4897,11 @@ def _handle_schedule(args):
+             sink=args.sink,
+             sink_args=sink_args,
+         )
+-        store.add(schedule)
++        try:
++            store.add(schedule)
++        except ValueError as exc:
++            print(f"❌ Cannot add schedule {args.name!r}: {exc}", file=sys.stderr)
++            sys.exit(1)
+         if schedule.one_shot:
+             print(
+                 f"✅ Added one-time schedule {schedule.name!r} "
