@@ -11,7 +11,7 @@ body:
     id: work
     attributes:
       label: The work
-      description: What would a person hand the agent, and what should come back? Which use case does it belong to (Document Q&A, Research, Data analysis, Content creation, Review and compliance, Communications, Files and desktop, IT troubleshooting, Software development, Automation)?
+      description: What would a person hand the agent, and what should come back? Which use case does it belong to (Document Q&A, Research, Data analysis, Content creation, Design, Review and compliance, Communications, Files and desktop, IT troubleshooting, Software development, Automation)?
     validations:
       required: true
   - type: textarea

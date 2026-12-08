@@ -30,6 +30,7 @@ CATEGORIES = (
     "research",
     "data_analysis",
     "content_creation",
+    "design",
     "review_compliance",
     "communications",
     "files_desktop",
