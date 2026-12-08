@@ -1,0 +1,13 @@
+{
+  "name": "rowexport",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "description": "Writes report rows as CSV, Markdown tables or aligned plain text",
+  "scripts": {
+    "test": "node --experimental-strip-types --no-warnings --test \"tests/*.test.ts\""
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
