@@ -132,6 +132,9 @@ def by_use_case() -> list[tuple[str, str, list[tuple[str, str, str]]]]:
             if category[tid] not in tasks:
                 raise SystemExit(f"tools/use_cases.py: {tid}'s use case {category[tid]!r} isn't in USE_CASES")
             tasks[category[tid]].append((tid, difficulty.level(tid) or "-", describe(tid)))
+    rank = {level: i for i, level in enumerate(difficulty.LEVELS)}
+    for listed in tasks.values():  # easy first; a stable sort keeps suite order, then the id, within a level
+        listed.sort(key=lambda task: rank.get(task[1], len(rank)))
     return [(name, does, tasks[c]) for c, (name, does) in USE_CASES.items() if tasks[c]]
 
 
