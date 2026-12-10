@@ -1,0 +1,13 @@
+{
+  "name": "shiftclock",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "description": "The job scheduler behind the build farm's nightly and weekly jobs",
+  "scripts": {
+    "test": "node --experimental-strip-types --no-warnings --test \"tests/*.test.ts\""
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

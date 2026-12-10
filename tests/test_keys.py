@@ -45,6 +45,58 @@ def test_reencrypting_a_decrypted_dir_keeps_its_canaries(tmp_path):
     assert first == second
 
 
+def test_reencrypting_the_same_answers_keeps_the_manifest_salt(tmp_path):
+    repo = h.make_repo(tmp_path)
+    src = h.decrypt(repo, tmp_path / "plain")
+
+    def encrypt(out=None, **kw):
+        keys.encrypt(src / "tasks.json", src / "keys", src / "canaries.json", h.PASSPHRASE, repo=repo,
+                     scrypt=h.FAST_SCRYPT, out=out, **kw)
+        where = out or repo / "secrets"
+        public = (out or repo / "knowledgework") / "tasks.public.json"
+        manifest = json.loads((where / "manifest.json").read_text(encoding="utf-8"))
+        # Only the bundle's hash may change: its scrypt salt is drawn afresh on every encrypt.
+        manifest.pop("bundle_sha256")
+        return manifest, public.read_bytes()
+
+    first, public = encrypt()
+    bundle = (repo / "secrets" / "answers.enc").read_bytes()
+    assert encrypt() == (first, public)
+    assert (repo / "secrets" / "answers.enc").read_bytes() != bundle  # the scrypt salt stays random
+    held = tmp_path / "heldout"
+    held_first = encrypt(out=held)
+    assert encrypt(out=held) == held_first
+
+    # A fingerprint an earlier --exclude-corpus dropped stays dropped when a re-encrypt leaves the flag out.
+    task_id = next(t for t, v in first["values"].items() if v)
+    dropped = first["values"][task_id][0]
+    with_drop = {**h.manifest(repo), "excluded": sorted({*first["excluded"], dropped})}
+    (repo / "secrets" / "manifest.json").write_text(json.dumps(with_drop, indent=0) + "\n", encoding="utf-8")
+    third, _ = encrypt()
+    assert dropped in third["excluded"] and dropped not in third["values"][task_id]
+
+    # --new-salt rewrites every fingerprint and forgets the exclusions: the dropped value is fingerprinted again.
+    fourth, _ = encrypt(new_salt=True)
+    assert fourth["salt"] != first["salt"]
+    assert fourth["canaries"].keys().isdisjoint(first["canaries"])
+    assert len(fourth["values"][task_id]) == len(first["values"][task_id])
+    assert keys.check(repo=repo) == []
+
+
+def test_encrypt_refuses_to_salt_afresh_over_a_broken_manifest(tmp_path):
+    repo = h.make_repo(tmp_path)
+    src = h.decrypt(repo, tmp_path / "plain")
+    (repo / "secrets" / "manifest.json").write_text('{"salt": ', encoding="utf-8")
+    args = (src / "tasks.json", src / "keys", src / "canaries.json", h.PASSPHRASE)
+    with pytest.raises(keys.KeysError, match="--new-salt"):
+        keys.encrypt(*args, repo=repo, scrypt=h.FAST_SCRYPT)
+    # refresh and publish read it too, and have no --new-salt to offer.
+    with pytest.raises(keys.KeysError, match="restore it from git$"):
+        keys._previous_manifest(repo / "secrets" / "manifest.json")
+    keys.encrypt(*args, repo=repo, scrypt=h.FAST_SCRYPT, new_salt=True)
+    assert keys.check(repo=repo) == []
+
+
 def test_wrong_passphrase_fails_loudly_and_leaves_nothing(tmp_path):
     repo = h.make_repo(tmp_path)
     out = tmp_path / "plain"

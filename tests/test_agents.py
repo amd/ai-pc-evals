@@ -856,6 +856,51 @@ def test_gaia_app_is_a_manual_agent_whose_leg_is_the_model_picked_in_gaia(tmp_pa
     assert run_eval.app_of_run(run) == "GAIA"
 
 
+def test_gaia_apps_two_agent_programs_on_one_model_get_two_legs(monkeypatch):
+    # GAIA runs its agent on gaiapy (default) or gaiacpp ("Fast and light"): one model, two legs, never one (#228).
+    py, cpp = (get_agent("gaia-app", "Qwen3-8B-GGUF", agent_program=p) for p in ("gaiapy", "gaiacpp"))
+    assert (py.leg, cpp.leg) == ("gaia-app-gaiapy-Qwen3-8B-GGUF", "gaia-app-gaiacpp-Qwen3-8B-GGUF")
+    assert "LOCAL" in run_eval.fill_tokens("{route}", cpp.name, cpp.leg)
+    # Which one ran is the operator's to say: the runner refuses to start without it, or with another name.
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    assert py.check() is None
+    assert "needs --agent-program gaiapy or gaiacpp" in get_agent("gaia-app", "Qwen3-8B-GGUF").check()
+    assert "(got 'gaia')" in get_agent("gaia-app", "m", agent_program="gaia").check()
+    with pytest.raises(run_eval.EvalError, match="no agent programs"):
+        run_eval.agent_for("other-app", "X", "gaiacpp")
+    assert run_eval.agent_for("gaia-app", "m", "gaiacpp").leg == "gaia-app-gaiacpp-m"
+
+
+def test_run_eval_puts_a_gaia_app_run_in_its_agent_programs_leg(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_eval, "missing_psutil", lambda: None)
+    monkeypatch.setattr(run_eval, "judge_ready", lambda judge_model: None)
+    monkeypatch.setattr(run_eval.ft, "resolve_judge_backend", lambda env: ("claude-code", ""))
+    monkeypatch.setattr(run_eval, "EVAL_HOME", tmp_path)
+    started = []
+    monkeypatch.setattr(run_eval, "run", lambda *a, **k: started.append((a[4], k["agent_program"])) or a[4])
+    run_eval.main(["--agent", "gaia-app", "--agent-program", "gaiacpp", "--model", "m", "--suite", "smoke", "--no-grade"])
+    (out, program), = started
+    assert out.parent == tmp_path / "runs" / "gaia-app-gaiacpp-m" and program == "gaiacpp"
+    with pytest.raises(SystemExit):  # a regrade reads it from the records
+        run_eval.main(["--grade-only", str(out), "--agent-program", "gaiacpp"])
+
+
+def test_a_gaia_app_run_records_its_agent_program(tmp_path, capsys, monkeypatch):
+    from agents import manual as m
+
+    log = tmp_path / "log"
+
+    def ask(q):
+        if q.startswith("4."):
+            (log / "answer.md").write_text("Done.", encoding="utf-8")
+        return "Qwen3-8B-GGUF" if "model chip" in q else ""
+    agent = get_agent("gaia-app", "Qwen3-8B-GGUF", agent_program="gaiacpp", ask=ask, clock=lambda: 0.0)
+    monkeypatch.setattr(m, "set_clipboard", lambda text: True)
+    r = agent.run(task(tmp_path), log)
+    assert r.extra["agent_program"] == "gaiacpp" and r.model == "Qwen3-8B-GGUF" and r.answer == "Done."
+    assert "settings must show the gaiacpp agent" in capsys.readouterr().out
+
+
 def test_other_app_is_a_manual_agent_for_any_app_labelled_by_its_model(tmp_path, monkeypatch):
     agent = get_agent("other-app", "ChatGPT desktop / GPT-5")
     assert agent.manual and agent.name == "other-app" and "other-app" in available()
