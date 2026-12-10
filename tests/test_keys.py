@@ -60,7 +60,9 @@ def test_reencrypting_the_same_answers_keeps_the_manifest_salt(tmp_path):
         return manifest, public.read_bytes()
 
     first, public = encrypt()
+    bundle = (repo / "secrets" / "answers.enc").read_bytes()
     assert encrypt() == (first, public)
+    assert (repo / "secrets" / "answers.enc").read_bytes() != bundle  # the scrypt salt stays random
     held = tmp_path / "heldout"
     held_first = encrypt(out=held)
     assert encrypt(out=held) == held_first

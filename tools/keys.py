@@ -650,7 +650,10 @@ def _previous_manifest(path: Optional[Path]) -> Tuple[Optional[bytes], List[str]
         return None, []
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        return bytes.fromhex(data["salt"]), list(data.get("excluded") or [])
+        salt, excluded = bytes.fromhex(data["salt"]), data.get("excluded") or []
+        if len(salt) != 16 or not isinstance(excluded, list):
+            raise ValueError("the salt is not 16 bytes, or the exclusions are not a list")
+        return salt, list(excluded)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         raise KeysError(f"cannot read the salt of {path} ({e}): restore it from git") from e
 
