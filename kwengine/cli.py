@@ -342,7 +342,11 @@ def run(args: argparse.Namespace) -> None:
                                  "it in that file, and record again")
             calls_log = None
             if args.calls_log:  # checked before anything is written: a bad line is named, never skipped
-                calls_log = decode_text(Path(args.calls_log).read_bytes()).replace("\r\n", "\n")
+                try:
+                    raw = Path(args.calls_log).read_bytes()
+                except OSError as e:  # a folder, or a file another program holds open
+                    raise ValueError(f"--calls-log {args.calls_log} can't be read ({e})") from None
+                calls_log = decode_text(raw).replace("\r\n", "\n")
                 calls = workspace.check_calls_log(calls_log, args.calls_log)
             # A run recorded by hand can't be stopped at its cap: past it, it is graded as timed out.
             cap = workspace.time_cap_seconds(run, args.task_id)

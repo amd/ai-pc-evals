@@ -1321,6 +1321,18 @@ def test_record_refuses_a_malformed_calls_log_naming_the_line(tmp_path, capsys, 
         _record(run_dir, calls_log=json.dumps(CALL) + "\n" + line)
 
 
+def test_record_names_a_calls_log_it_cannot_read(tmp_path, capsys):
+    """A folder (or a file another program holds) is refused with its name, not a traceback."""
+    run_dir = _prepared(tmp_path)
+    answer = tmp_path / "answer.md"
+    answer.write_text("Total 1,234.50", encoding="utf-8")
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["record", str(run_dir), SMOKE, "--answer-file", str(answer), "--wall-seconds", "40",
+                  "--harness", "gaia-app", "--model", "m", "--calls-log", str(tmp_path)])
+    assert stopped.value.code == 2 and "can't be read" in capsys.readouterr().out
+    assert not (run_dir / ".records" / SMOKE).exists()
+
+
 @pytest.mark.parametrize("log", ["", "\n\n", json.dumps(SHOWN) + "\n"])
 def test_record_refuses_a_calls_log_with_no_tool_calls(tmp_path, log):
     """An empty or failed export, or one with only results, must not turn "not audited" into "audited"."""
