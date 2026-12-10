@@ -279,9 +279,11 @@ def _scan_sheet(wb, ws) -> Dict[str, Any]:
 
 
 def _sheets_xml_size(wb) -> int:
-    """The uncompressed size of a read-only workbook's worksheet XML: what a full load parses."""
+    """The uncompressed size of a read-only workbook's worksheet XML: what a full load parses. A sheet not
+    found by name counts as the whole archive, so a miss can't switch the limit off."""
     sizes = {info.filename: info.file_size for info in wb._archive.infolist()}  # pylint: disable=protected-access
-    return sum(sizes.get(ws._worksheet_path, 0) for ws in wb.worksheets)  # pylint: disable=protected-access
+    whole = sum(sizes.values())
+    return sum(sizes.get(ws._worksheet_path, whole) for ws in wb.worksheets)  # pylint: disable=protected-access
 
 
 def xlsx_text(path: Path) -> str:
@@ -315,7 +317,7 @@ def _xlsx_text(path: Path, wb) -> str:
             xml = _sheets_xml_size(wb)
             if xml > XLSX_EVAL_MAX_XML:
                 evaluator.append(
-                    f"the workbook's sheets hold {xml / 2**20:.0f} MB of XML, more than the "
+                    f"the workbook's sheets hold {xml / 2**20:.1f} MB of XML, more than the "
                     f"{XLSX_EVAL_MAX_XML // 2**20} MB this view computes formulas for"
                 )
         if not evaluator:
