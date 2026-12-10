@@ -1738,6 +1738,31 @@ def test_a_crashing_probe_reports_its_exception_not_the_tail_of_its_message():
     assert g.probe_reason("", bad_zip).startswith("a deliverable is not a real Office file")
 
 
+def test_a_crashing_probe_reports_where_it_crashed_but_not_the_source_line():
+    # #201: "SyntaxError: invalid syntax" alone didn't say which file or line.
+    from kwengine import grade as g
+
+    crash = ("Traceback (most recent call last):\n  File \"<stdin>\", line 12, in <module>\n"
+             "  File \"C:\\Users\\kwagent\\AppData\\Local\\Temp\\kw-probe-x\\work\\check.py\", line 3, in run\n"
+             "    if secret_total != 1234:\n        ^^^^^^^^^^^^\n"
+             "NameError: name 'secret_total' is not defined\n")
+    assert g.probe_reason("", crash) == "NameError: name 'secret_total' is not defined (at check.py, line 3)"
+    # The probe's own source didn't parse: Python prints no traceback, and the line it quotes stays out.
+    unparsed = "  File \"<stdin>\", line 2\n    x = expected_value +\n                        ^\nSyntaxError: invalid syntax\n"
+    assert g.probe_reason("", unparsed) == "SyntaxError: invalid syntax (at <stdin>, line 2)"
+    compiled = ("Traceback (most recent call last):\n  File \"<stdin>\", line 5, in <module>\n"
+                "  File \"/tmp/kw-probe-x/work/money.py\", line 7\n    return 1 +\n             ^\n"
+                "SyntaxError: invalid syntax\n")
+    assert g.probe_reason("", compiled) == "SyntaxError: invalid syntax (at money.py, line 7)"
+    for reason in (g.probe_reason("", crash), g.probe_reason("", unparsed), g.probe_reason("", compiled)):
+        assert "secret_total !=" not in reason and "expected_value" not in reason and "return 1" not in reason
+        assert "^" not in reason and "kwagent" not in reason and "/tmp" not in reason
+    assert g.probe_reason("expected 3 commits\n", "SyntaxError: x\n") == "expected 3 commits"
+    quoted = ("Traceback (most recent call last):\n  File \"<stdin>\", line 4, in <module>\n"
+              "  File \"/tmp/w/a \"b\".py\", line 9, in f\nKeyError: 'x'\n")
+    assert g.probe_reason("", quoted) == "KeyError: 'x' (at a \"b\".py, line 9)"
+
+
 def test_judge_grades_are_found_when_wrapped_or_keyed_short():
     from kwengine import grade as g
 
