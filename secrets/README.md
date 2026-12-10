@@ -211,7 +211,8 @@ If `$KW_ANSWERS_PASSPHRASE` is set in that shell it still holds the old one: uns
    setx CLAUDE_EXE "C:\Program Files\kw-agent-tools\claude.exe"
    ```
 
-   The judge then runs this copy too, as you and with your own sign-in.
+   The judge then runs this copy too, as you and with your own sign-in; the runner stops if
+   `kwagent` could change it.
 
    Then sign it in once as `kwagent` **from a cmd window, not Git Bash** (Git Bash's
    window can't show runas's password prompt). This also saves `kwagent`'s password with
