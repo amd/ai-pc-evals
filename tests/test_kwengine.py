@@ -1276,6 +1276,85 @@ def test_record_reads_an_answer_saved_with_a_bom_or_in_utf16(tmp_path, encoding)
     assert grade.strip_status(data["answer"]) == "Total 1,234.50 €\n"
 
 
+CALL = {"event": {"type": "tool_call", "tool": "read_file", "args": {"path": "notes.md"}}}
+SHOWN = {"event": {"type": "tool_result", "tool": "read_file", "data": "Total 1,234.50"}}
+
+
+def test_record_keeps_a_calls_log_and_a_rerecord_without_one_drops_it(tmp_path):
+    """`record --calls-log` keeps an app's tool calls beside the result for grading's audit (#227); recording the task
+    again without one leaves no earlier log behind to be audited as this run's."""
+    run_dir = _prepared(tmp_path)
+    answer, log = tmp_path / "answer.md", tmp_path / "calls.jsonl"
+    answer.write_text("Total 1,234.50", encoding="utf-8")
+    log.write_bytes(("\n".join(json.dumps(e) for e in (CALL, SHOWN)) + "\r\n\n").encode("utf-16"))  # PowerShell 5.1
+    args = ["record", str(run_dir), SMOKE, "--answer-file", str(answer), "--wall-seconds", "40",
+            "--harness", "gaia-app", "--model", "m"]
+    cli.main(args + ["--calls-log", str(log)])
+    records = run_dir / ".records" / SMOKE
+    assert json.loads((records / "result.json").read_text(encoding="utf-8"))["calls_log"] == workspace.CALLS_FILE
+    kept = (records / workspace.CALLS_FILE).read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line) for line in kept if line.strip()] == [CALL, SHOWN]
+    cli.main(args + ["--force"])
+    assert not (records / workspace.CALLS_FILE).exists()
+    assert "calls_log" not in json.loads((records / "result.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("line, message", [
+    ("not json", "line 2 is not JSON"),
+    ('{"type": "tool_call", "tool": "x", "args": {}}', 'line 2 is not {"event"'),
+    ('[1, 2]', 'line 2 is not {"event"'),
+    ('{"event": {"type": "assistant", "tool": "x"}}', "line 2: the event's type must be tool_call or tool_result"),
+    ('{"event": {"type": "tool_call", "args": {}}}', "line 2: the tool_call names no tool"),
+    ('{"event": {"type": "tool_call", "tool": "x"}}', 'line 2: the tool_call has no "args"'),
+])
+def test_record_refuses_a_malformed_calls_log_naming_the_line(tmp_path, capsys, line, message):
+    run_dir = _prepared(tmp_path)
+    answer, log = tmp_path / "answer.md", tmp_path / "calls.jsonl"
+    answer.write_text("Total 1,234.50", encoding="utf-8")
+    log.write_text(json.dumps(CALL) + "\n" + line + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["record", str(run_dir), SMOKE, "--answer-file", str(answer), "--wall-seconds", "40",
+                  "--harness", "gaia-app", "--model", "m", "--calls-log", str(log)])
+    assert stopped.value.code == 2 and message in capsys.readouterr().out
+    assert not (run_dir / ".records" / SMOKE).exists()  # nothing recorded
+    with pytest.raises(ValueError, match="line 2"):  # the engine's own check, for a caller that skips the CLI
+        _record(run_dir, calls_log=json.dumps(CALL) + "\n" + line)
+
+
+@pytest.mark.parametrize("log", ["", "\n\n", json.dumps(SHOWN) + "\n"])
+def test_record_refuses_a_calls_log_with_no_tool_calls(tmp_path, log):
+    """An empty or failed export, or one with only results, must not turn "not audited" into "audited"."""
+    run_dir = _prepared(tmp_path)
+    with pytest.raises(ValueError, match="lists no tool calls"):
+        _record(run_dir, calls_log=log)
+    assert not (run_dir / ".records" / SMOKE).exists()
+
+
+def test_a_calls_log_line_may_hold_a_raw_line_separator(tmp_path):
+    """write_calls keeps U+2028 raw (ensure_ascii=False), as a web page in a tool result can carry it: one line."""
+    run_dir = _prepared(tmp_path)
+    page = {"event": {"type": "tool_result", "tool": "fetch", "data": "a\u2028b\u2029c\x85d"}}
+    log = json.dumps(CALL) + "\r\n" + json.dumps(page, ensure_ascii=False) + "\r\n"
+    assert workspace.check_calls_log(log, "log") == 1
+    path = _record(run_dir, calls_log=log)
+    assert (path.parent / workspace.CALLS_FILE).read_bytes() == log.replace("\r\n", "\n").encode("utf-8")
+
+
+def test_a_calls_log_is_scrubbed_and_a_refused_one_leaves_the_earlier_record(tmp_path):
+    """A key the app echoed in a tool call is redacted before the log is kept; a log refused on a --force re-record
+    leaves the earlier result and its log as they were."""
+    run_dir = _prepared(tmp_path)
+    secret = "sk-test-0123456789abcdefghij"
+    leaky = {"event": {"type": "tool_call", "tool": "fetch", "args": {"headers": {"key": secret}}}}
+    path = _record(run_dir, calls_log=json.dumps(leaky), scrubber=ft.Scrubber([secret]))
+    kept = (path.parent / workspace.CALLS_FILE).read_text(encoding="utf-8")
+    assert secret not in kept and "[REDACTED:known-secret]" in kept
+    before = path.read_bytes(), (path.parent / workspace.CALLS_FILE).read_bytes()
+    with pytest.raises(ValueError, match="line 1"):
+        _record(run_dir, calls_log="not json", force=True, answer="again")
+    assert (path.read_bytes(), (path.parent / workspace.CALLS_FILE).read_bytes()) == before
+
+
 def _unreadable(path: Path):
     """Make *path* unreadable as an agent's process can leave it: locked (Windows) or mode 000; undo when done."""
     if os.name == "nt":
