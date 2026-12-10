@@ -632,6 +632,10 @@ def probe_main(argv: Sequence[str], stdin=None, stdout=None) -> int:
     stdout = stdout or sys.stdout  # the reply is ASCII JSON: safe on any console code page
     # kwengine writes the probe source as UTF-8 ("↑", "€"), whatever this console's code page.
     source = stdin.read() if stdin is not None else sys.stdin.buffer.read().decode("utf-8", errors="replace")
+    # On Windows kwengine's text-mode pipe already turned each \n into \r\n, and run_as writes the source in text
+    # mode, which would make that \r\r\n: an empty line after every line, which breaks a backslash continuation
+    # ("SyntaxError: invalid syntax", #201) and changes a multi-line string.
+    source = source.replace("\r\n", "\n")
     argv = list(argv)
     split = argv.index("--") if "--" in argv else len(argv)
     ap = argparse.ArgumentParser(prog="isolation.py probe")
