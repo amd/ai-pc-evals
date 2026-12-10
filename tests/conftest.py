@@ -63,10 +63,12 @@ def _no_real_model_server(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_real_agent_python_check(monkeypatch):
     """Under Layer 4 the runner checks, through icacls or the agent user's sudo rule, that the agent user can't change
-    the checkers' Python: never for real here. A test of that check calls tests.test_isolation's REAL_CHECK."""
+    the checkers' Python and the judge's CLAUDE_EXE: never for real here. Tests of those checks call
+    tests.test_isolation's REAL_CHECK and REAL_JUDGE_CHECK."""
     import isolation
 
     monkeypatch.setattr(isolation, "check_agent_python", lambda user, env=None: sys.executable)
+    monkeypatch.setattr(isolation, "check_judge_claude", lambda user, env=None: None)
 
 
 @pytest.fixture(autouse=True)

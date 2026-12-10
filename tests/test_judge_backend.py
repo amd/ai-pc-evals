@@ -125,6 +125,26 @@ def test_without_the_cli_a_key_falls_back_to_the_api_and_says_so(monkeypatch):
     assert ft.resolve_judge_backend({}) == ("claude-code", "")
 
 
+def test_the_judge_runs_the_claude_that_claude_exe_names(monkeypatch):
+    """#226: Claude Code installed off PATH (the desktop app's own copy), named by CLAUDE_EXE as for the agent."""
+    exe = "/opt/claude-app/claude"
+    monkeypatch.setattr(ft.shutil, "which", lambda name: name if name == exe else None)  # no claude on PATH
+    env = {ft.CLAUDE_EXE_ENV: exe}
+    assert ft.judge_command("opus", env)[0] == exe
+    # Named, it is used even with a key set: no quiet switch to the api backend.
+    assert ft.resolve_judge_backend({**env, ft.API_KEY_ENV: KEY}) == ("claude-code", "")
+    with pytest.raises(FileNotFoundError, match="CLAUDE_EXE"):  # neither: the error names the fix
+        ft.judge_command("opus", {ft.CLAUDE_EXE_ENV: "  "})  # blank is unset
+
+
+def test_a_claude_exe_that_names_no_program_stops_the_judge(monkeypatch):
+    monkeypatch.setattr(ft.shutil, "which", lambda name: "/bin/claude" if name == "claude" else None)
+    env = {ft.CLAUDE_EXE_ENV: "/no/such/claude", ft.API_KEY_ENV: KEY}
+    with pytest.raises(FileNotFoundError, match="/no/such/claude"):  # not claude on PATH instead
+        ft.judge_command("opus", env)
+    assert ft.resolve_judge_backend(env) == ("claude-code", "")  # nor the api: judge_command reports it
+
+
 def test_a_bad_backend_or_an_api_backend_without_a_key_stops_grading():
     with pytest.raises(ValueError, match="one of claude-code, api, openai"):
         ft.resolve_judge_backend({ft.JUDGE_BACKEND_ENV: "gemini"})
