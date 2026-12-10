@@ -752,6 +752,32 @@ def test_the_probe_launcher_runs_the_agent_users_python_in_the_copy_with_only_th
     assert seen["always"] == {"KW_ANSWER_FILE": "a.txt", **clean}
 
 
+def test_the_probe_launcher_passes_the_source_on_with_one_line_ending_per_line(tmp_path, monkeypatch):
+    # #201: on Windows kwengine's text-mode pipe sends \r\n, and run_as writes stdin.txt in text mode again: the
+    # probe read \r\r\n, an empty line after each line, and a backslash continuation failed to parse.
+    monkeypatch.setenv("KW_EVAL_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("KW_AGENT_USER", "kwagent")
+    monkeypatch.setenv(isolation.AGENT_PYTHON_ENV, sys.executable)
+    run = subprocess.run
+    monkeypatch.setattr(isolation.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", ""))
+
+    def fake_run_as(user, cmd, *, input, cwd, **kw):
+        stdin = tmp_path / "stdin.txt"
+        with open(stdin, "w", encoding="utf-8", newline="\r\n") as f:  # as run_as's write_text does on Windows
+            f.write(input)
+        with stdin.open("rb") as f:
+            done = run([sys.executable, "-I", "-X", "utf8", "-"], stdin=f, capture_output=True, text=True)
+        return done.stdout, done.stderr, done.returncode, False
+
+    monkeypatch.setattr(isolation, "run_as", fake_run_as)
+    copy = isolation.probe_root() / "kw-probe-x-1" / "work"
+    out = io.StringIO()
+    source = "x = 1 + \\\r\n    1\r\nprint(x)\r\n"  # what the launcher reads from kwengine on Windows
+    assert isolation.probe_main(_probe_args(copy), stdin=io.StringIO(source, newline=""), stdout=out) == 0
+    reply = json.loads(out.getvalue())
+    assert (reply["code"], reply["stdout"].strip()) == (0, "2"), reply
+
+
 @pytest.mark.parametrize("case", ["outside", "no-user", "stray", "bare-python"])
 def test_the_probe_launcher_refuses_what_it_cannot_run_safely(tmp_path, monkeypatch, case):
     monkeypatch.setenv("KW_EVAL_HOME", str(tmp_path / "home"))
@@ -874,6 +900,9 @@ def test_a_probe_runs_through_runas_from_a_copy_under_the_work_root_with_only_it
         "answer = pathlib.Path(os.environ['KW_ANSWER_FILE']).read_text(encoding='utf-8')",
         f"pathlib.Path({str(seen)!r}).write_text(json.dumps([os.getcwd(), keys, answer]))",
         "assert answer == 'the answer ↑', answer",
+        "continued = 1 + \\",  # #201: the source reached Python as \r\r\n, which broke a continuation
+        "    1",
+        "assert continued == 2",
     ))
     answers = {"keys": {"kw-t": {"total": 7}, "kw-other": {"total": 9}}, "helpers": {}}
     assert grade.run_probe(task, work, "the answer ↑", answers=answers, timeout=60) == (True, "probe ok")
