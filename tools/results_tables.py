@@ -250,6 +250,12 @@ def from_scoreboard(path: Path) -> List[dict]:
     return out
 
 
+def _agent_programs(agent: str) -> List[str]:
+    """The agent programs (harnesses) tools/agents/agents.json lists for *agent*: GAIA's gaiapy and gaiacpp."""
+    spec = json.loads((Path(__file__).resolve().parent / "agents" / "agents.json").read_text(encoding="utf-8"))
+    return [str(p) for p in (spec.get(agent) or {}).get("agent_programs") or []]
+
+
 def from_graded(arg: str) -> dict:
     """One experiment from a graded run folder (DIR or DIR=Label).
 
@@ -279,16 +285,24 @@ def from_graded(arg: str) -> dict:
             visual = json.loads((card_path.parent / VISUAL_AB).read_text(encoding="utf-8")).get("against") or {}
         except (OSError, ValueError, AttributeError) as e:
             _warn(f"can't read {card_path.parent / VISUAL_AB}: {e}; no visual comparison for this run")
-    modes = []
+    modes, programs = [], set()
     if run_dir:
         for tid in tasks:
             f = run_dir / ".records" / tid / "result.json"
             if f.is_file():
-                modes.append(json.loads(f.read_text(encoding="utf-8")).get("isolation") or "same-user")
+                record = json.loads(f.read_text(encoding="utf-8"))
+                modes.append(record.get("isolation") or "same-user")
+                programs.add(record.get("agent_program") or "")  # GAIA's gaiapy or gaiacpp (--agent-program)
             model_s = compare.model_seconds(run_dir, tid)  # with --telemetry: the model server's busy time
             if model_s is not None:
                 tasks[tid]["model_s"] = round(model_s, 1)
-    return {"label": label or f"{card.get('harness')} {card.get('model')}", "agent": card.get("harness"),
+    programs.discard("")
+    if not programs:  # recorded by hand with the engine: the leg folder still names it (gaia-app-gaiacpp-m)
+        leg = (run_dir or card_path.parent).parent.name
+        programs |= {p for p in _agent_programs(str(card.get("harness") or ""))
+                     if leg.startswith(f"{card.get('harness')}-{p}-")}
+    named = " ".join(str(x) for x in (card.get("harness"), *sorted(programs), card.get("model")) if x)
+    return {"label": label or named, "agent": card.get("harness"),
             "model": card.get("model"), "machine": None, "suite": card.get("suite"),
             "cloud": any((t["cost_usd"] or 0) > 0 for t in tasks.values()), "tasks": tasks,
             # Prepared but never recorded: not run, so not a fail, and the experiment is not complete.
