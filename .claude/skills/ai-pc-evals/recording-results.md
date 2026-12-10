@@ -28,7 +28,7 @@ python tools/results_tables.py --from-graded ~/kw-graded/claude-code-opus/knowle
 ```
 
 - **One run folder per `--from-graded`**; repeat the flag for several runs (several arms of one file).
-- `DIR=Label` names the arm. Without it the label is `<agent> <model>`. Two experiments with one label are an error. An existing arm with the same label is **replaced**; other arms are kept.
+- `DIR=Label` names the arm. Without it the label is `<agent> <model>`, or `gaia-app <agent program> <model>` for a GAIA app run. Two experiments with one label are an error. An existing arm with the same label is **replaced**; other arms are kept.
 - **One agent per file**: recording another agent's run into it is an error. A run of Perplexity's dedicated runner records its leg (`perplexity-cloud`...) as the agent, so it goes into a file of its own ([perplexity.md](perplexity.md)).
 - `--agent-version`: the version of the agent copy that ran, e.g. the output of `claude --version` (for a separate agent user, of the copy in `C:\Program Files\kw-agent-tools`), or the version an app shows (Perplexity's About page, GAIA's Settings → General).
 - `--machine`: CPU and memory, e.g. `"Ryzen AI Max+ 395, 128 GB"`.
