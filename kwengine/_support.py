@@ -456,13 +456,30 @@ def judge_reply(stdout: str) -> Tuple[Dict[str, Any], float]:
     return grades, float(envelope.get("total_cost_usd") or 0)
 
 
+#: Names the Claude Code CLI the judge (and the claude-code agent) runs, when it is not ``claude`` on PATH.
+CLAUDE_EXE_ENV = "CLAUDE_EXE"
+
+
+def judge_claude(env: Mapping[str, str]) -> Optional[str]:
+    """The Claude Code CLI the judge runs: ``CLAUDE_EXE`` in *env* when set, else ``claude`` on PATH; None when
+    neither is set and there is none on PATH. Raises FileNotFoundError when ``CLAUDE_EXE`` names no program."""
+    named = (env.get(CLAUDE_EXE_ENV) or "").strip()
+    if not named:
+        return shutil.which("claude")
+    found = shutil.which(named)
+    if not found:
+        raise FileNotFoundError(f"{CLAUDE_EXE_ENV}={named!r} is not a program the judge can run: point it at "
+                                f"Claude Code's claude executable, or unset it to use claude on PATH.")
+    return found
+
+
 def judge_command(model: str, env: Mapping[str, str]) -> List[str]:
     """``claude -p`` with no tools, at ``JUDGE_EFFORT``: the judge reads, it never acts."""
-    claude = shutil.which("claude")
+    claude = judge_claude(env)
     if not claude:
         raise FileNotFoundError(
-            "The judge needs the Claude Code CLI on PATH. Install it with "
-            "`npm install -g @anthropic-ai/claude-code`."
+            f"The judge needs the Claude Code CLI: put claude on PATH or set {CLAUDE_EXE_ENV} to its full path. "
+            "Install it with `npm install -g @anthropic-ai/claude-code`."
         )
     cmd = [claude, "-p", "--model", model, "--effort", JUDGE_EFFORT, "--output-format", "json"]
     cmd += ["--tools", "", "--no-session-persistence"]
@@ -563,9 +580,9 @@ RETRYABLE_STATUS = frozenset({408, 409, 429})
 def resolve_judge_backend(env: Mapping[str, str]) -> Tuple[str, str]:
     """``(backend, note)``: the backend *env* names in ``KW_JUDGE_BACKEND``, ``claude-code`` by default.
 
-    Left unset, it falls back to ``api`` when the ``claude`` CLI is not on PATH and ``ANTHROPIC_API_KEY`` is
-    set; *note* then says so, to be logged and kept in the scorecard. A backend named explicitly never falls
-    back. Raises ValueError for an unknown backend, or for ``api`` without a key."""
+    Left unset, it falls back to ``api`` when the ``claude`` CLI is not on PATH, ``CLAUDE_EXE`` is not set and
+    ``ANTHROPIC_API_KEY`` is; *note* then says so, to be logged and kept in the scorecard. A backend named
+    explicitly never falls back. Raises ValueError for an unknown backend, or for ``api`` without a key."""
     asked = (env.get(JUDGE_BACKEND_ENV) or "").strip().lower()
     if asked == OPENAI_BACKEND:
         if _is_openai_api(openai_base_url(env)) and not env.get(OPENAI_KEY_ENV):
@@ -575,10 +592,12 @@ def resolve_judge_backend(env: Mapping[str, str]) -> Tuple[str, str]:
     if asked and asked not in JUDGE_BACKENDS:
         raise ValueError(f"{JUDGE_BACKEND_ENV}={asked!r}: the judge backend is one of {', '.join(JUDGE_BACKENDS)}")
     backend, note = asked or CLAUDE_CODE_BACKEND, ""
-    if not asked and env.get(API_KEY_ENV) and not shutil.which("claude"):
+    # A CLAUDE_EXE that names no program is an error judge_command reports, not a reason to switch backend.
+    if (not asked and env.get(API_KEY_ENV) and not (env.get(CLAUDE_EXE_ENV) or "").strip()
+            and not shutil.which("claude")):
         backend = API_BACKEND
-        note = (f"the claude CLI is not on PATH and {API_KEY_ENV} is set, so the judge runs on the Anthropic API "
-                f"(set {JUDGE_BACKEND_ENV} to choose)")
+        note = (f"the claude CLI is not on PATH, {CLAUDE_EXE_ENV} is not set and {API_KEY_ENV} is, so the judge "
+                f"runs on the Anthropic API (set {JUDGE_BACKEND_ENV} to choose)")
     if backend == API_BACKEND and not env.get(API_KEY_ENV):
         raise ValueError(f"the api judge backend needs an Anthropic API key in {API_KEY_ENV}")
     return backend, note
