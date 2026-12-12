@@ -3,7 +3,9 @@
 Each release's section is published as its GitHub release notes (`tools/release_notes.py`). Every result
 records the version and task fingerprint that produced it (`python tools/evalversion.py`).
 
-## Unreleased
+## v0.9.0
+
+v0.8.0 never shipped: see [its notes](https://github.com/amd/ai-pc-evals/blob/main/CHANGELOG.md#v080).
 
 ### New
 
