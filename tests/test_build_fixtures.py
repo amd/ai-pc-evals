@@ -71,7 +71,9 @@ def _ics(stamp, uids):
 def test_two_downloads_of_a_stamped_source_normalize_to_the_same_bytes(tmp_path, url, first, second):
     from kwengine.workspace import normalize_download
 
-    assert url in bf.PINS and url not in bf.KNOWN_CHANGED
+    # The normalizer makes every download match; a real revision upstream may still list it in KNOWN_CHANGED,
+    # but never as a source that changes on every download.
+    assert url in bf.PINS and url not in bf.VOLATILE
     a, b = tmp_path / "a", tmp_path / "b"
     a.write_bytes(first)
     b.write_bytes(second)
