@@ -3,6 +3,12 @@
 Each release's section is published as its GitHub release notes (`tools/release_notes.py`). Every result
 records the version and task fingerprint that produced it (`python tools/evalversion.py`).
 
+## Unreleased
+
+### Fixes
+
+- **An eval started from a Claude Code session no longer hands that session's settings to the agent and the judge.** From the desktop app the Claude Code agent and judge reported "Not logged in", and from any session its model, effort and context cap applied to the agent under test. A provider you set yourself (Bedrock, a gateway) is kept.
+
 ## v0.9.0
 
 v0.8.0 never shipped: see [its notes](https://github.com/amd/ai-pc-evals/blob/main/CHANGELOG.md#v080).
