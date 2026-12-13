@@ -400,6 +400,56 @@ def test_regrading_part_of_a_run_judged_before_the_effort_was_pinned_says_mixed(
     assert grade.merge_cards(new, new, ["b"], ["b"])["judge_effort"] == ft.JUDGE_EFFORT
 
 
+# ---- an eval started from a Claude Code session -----------------------------------
+
+SESSION = {"CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "claude-desktop", "CLAUDE_CODE_SESSION_ID": "abc",
+           "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000", "CLAUDE_EFFORT": "low", "CLAUDE_AGENT_SDK_VERSION": "1",
+           "CLAUDE_PID": "42", "CLAUDE_CODE_GIT_BASH_PATH": r"C:\Git\bin\bash.exe", "CLAUDE_EXE": "claude",
+           "PATH": "x", "KW_LOCAL_BASE_URL": "http://localhost:1"}
+PROVIDER = {"ANTHROPIC_BASE_URL": "http://gateway", "ANTHROPIC_MODEL": "claude-opus-5-5",
+            "CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_OAUTH_TOKEN": "t"}
+
+
+def test_a_session_app_that_manages_sign_in_passes_nothing_of_its_own_to_claude():
+    env = ft.without_host_session({**SESSION, **PROVIDER, "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST": "1"})
+    assert env == {"CLAUDE_CODE_GIT_BASH_PATH": r"C:\Git\bin\bash.exe", "CLAUDE_EXE": "claude", "PATH": "x",
+                   "KW_LOCAL_BASE_URL": "http://localhost:1"}
+
+
+def test_a_terminal_session_keeps_the_persons_own_provider():
+    env = ft.without_host_session({**SESSION, **PROVIDER})
+    assert {k: env[k] for k in PROVIDER} == PROVIDER  # Bedrock, a gateway or a token the person set
+    assert not {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_EFFORT", "CLAUDE_CODE_MAX_CONTEXT_TOKENS"} & set(env)
+
+
+def test_outside_a_session_the_environment_is_untouched_and_names_are_case_blind():
+    plain = {**PROVIDER, "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000", "CLAUDE_EFFORT": "low", "PATH": "x"}
+    assert ft.without_host_session(plain) == plain  # the person's own settings, with no session to blame
+    lower = ft.without_host_session({"claudecode": "1", "claude_code_provider_managed_by_host": "1",
+                                     "anthropic_model": "m", "Path": "x"})
+    assert lower == {"Path": "x"}
+
+
+def test_the_agent_and_the_judge_both_start_claude_without_the_session(monkeypatch):
+    from agents.base import agent_environ
+
+    hosted = {**SESSION, **PROVIDER, "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST": "1"}
+    env = agent_environ({**hosted, "KW_AGENT_ANTHROPIC_API_KEY": "sk-ant-agent-own-key-123456"})
+    assert "CLAUDECODE" not in env and "ANTHROPIC_BASE_URL" not in env and "CLAUDE_EFFORT" not in env
+    assert env["ANTHROPIC_API_KEY"] == "sk-ant-agent-own-key-123456"  # the agent's own key is not the session's
+
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen.update(kwargs["env"])
+        return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+
+    monkeypatch.setattr(ft.subprocess, "run", fake_run)
+    monkeypatch.setattr(ft, "judge_command", lambda model, env: ["claude"])
+    ft.call_judge_claude_code("payload", "claude-opus-5-5", hosted)
+    assert "CLAUDECODE" not in seen and "ANTHROPIC_MODEL" not in seen and seen["PATH"] == "x"
+
+
 # ---- the judge's key never reaches an agent --------------------------------------
 
 
@@ -413,6 +463,7 @@ def test_agents_never_get_the_judges_api_key(tmp_path, monkeypatch):
     monkeypatch.setenv("KW_ANSWERS_PASSPHRASE", "secret")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://localhost:8080")  # where a local model server is: kept
     monkeypatch.delenv("KW_AGENT_USER", raising=False)
+    monkeypatch.delenv("CLAUDECODE", raising=False)  # these tests may themselves run inside a Claude Code session
     env = agent_environ()
     assert "ANTHROPIC_API_KEY" not in env and "KW_ANSWERS_PASSPHRASE" not in env
     assert env["ANTHROPIC_BASE_URL"] == "http://localhost:8080"
