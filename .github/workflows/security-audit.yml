@@ -48,7 +48,7 @@ jobs:
             --exclude knowledgework/assistant/corpus --exclude knowledgework/fixtures \
             --exclude knowledgework/developer/toybox --exclude tests/regression
           python -c "import json; print(sum(len(r['results']) for r in json.load(open('semgrep.sarif'))['runs']), 'finding(s)')"
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: semgrep.sarif
           category: semgrep
@@ -85,7 +85,7 @@ jobs:
             --output-format json --no-session-persistence < .github/audit-prompts/security-audit.md > reply.json
           python3 tools/ci_audit.py sarif reply.json --out claude.sarif
           echo "ran=true" >> "$GITHUB_OUTPUT"
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: steps.claude.outputs.ran == 'true'
         with:
           sarif_file: claude.sarif
