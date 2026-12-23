@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 // Package logmerge combines log entries from many sources into one timeline.
 package logmerge
 

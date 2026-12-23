@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 // Package clock lets the limiter be driven by a clock other than the wall clock.
 package clock
 

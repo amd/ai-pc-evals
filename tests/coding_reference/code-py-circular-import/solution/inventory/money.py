@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """Rounding of amounts. Depends on nothing else in the package, so anything may import it."""
 from fractions import Fraction
 

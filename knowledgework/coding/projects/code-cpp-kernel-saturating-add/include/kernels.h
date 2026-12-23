@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 #ifndef LINEKERN_KERNELS_H
 #define LINEKERN_KERNELS_H
 

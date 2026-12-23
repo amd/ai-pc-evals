@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """Everything about prices: rounding, bulk discounts, shipping and order totals."""
 from inventory.models import Item
 from inventory.money import round_price  # noqa: F401 - part of this module's interface

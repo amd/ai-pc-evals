@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 import { formatCell, resolveColumns } from "../cells.ts";
 import type { Column, Row } from "../types.ts";
 

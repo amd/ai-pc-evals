@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """The streaming matrix-vector kernel: straight from the packed bytes, one block at a time.
 
 For a block with scale `s` and offset `o`, the sum of `(s * code + o) * x` is `s * sum(code * x) + o * sum(x)`:

@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 import pytest
 
 from q4pack import Layer, matvec_q4, matvec_ref, pack

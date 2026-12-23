@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 import pytest
 
 from q4pack import blocks_per_row, pack, packed_size, round_shift, sat16, sat32, unpack_all

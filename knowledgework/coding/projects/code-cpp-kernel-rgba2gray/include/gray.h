@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 #ifndef GRAYKERN_GRAY_H
 #define GRAYKERN_GRAY_H
 

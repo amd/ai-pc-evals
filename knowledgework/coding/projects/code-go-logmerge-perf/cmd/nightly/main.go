@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 // Command nightly prints the night's report from a folder of service logs.
 //
 //	nightly [-limit 5000] [-slowest 20] <folder>

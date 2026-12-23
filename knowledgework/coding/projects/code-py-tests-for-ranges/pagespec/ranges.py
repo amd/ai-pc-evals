@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """Page selections such as "1-3,7,10-" for a document with a known number of pages."""
 import re
 

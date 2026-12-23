@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """The matrix-vector kernel: decode the stream into weights, then do the sums."""
 from .fixed import round_shift, sat16, sat32
 from .format import BLOCK, HEADER_BYTES, PAYLOAD_BYTES, check_args

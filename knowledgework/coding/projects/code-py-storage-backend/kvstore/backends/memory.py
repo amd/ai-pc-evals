@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """A backend that keeps everything in a dict: gone when the process ends."""
 from kvstore.backends.base import Backend
 

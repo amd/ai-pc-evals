@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 import { parse, stringify } from "./query.ts";
 import type { QueryValue } from "./query.ts";
 

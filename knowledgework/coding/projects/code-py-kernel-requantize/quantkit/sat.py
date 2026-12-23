@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """Integer ranges and saturation."""
 
 INT8_MIN, INT8_MAX = -128, 127

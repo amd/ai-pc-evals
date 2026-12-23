@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """The Q4 block format: how a weight matrix is stored. The README's "The packed format" is the specification."""
 
 BLOCK = 16                       # weights per block

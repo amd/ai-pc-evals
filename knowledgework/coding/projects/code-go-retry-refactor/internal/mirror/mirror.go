@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 // Package mirror copies what the nightly report needs from the shop: the items and the invoices it names.
 package mirror
 

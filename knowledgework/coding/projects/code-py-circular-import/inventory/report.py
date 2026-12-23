@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """The stock report the shop prints on Mondays."""
 from inventory.models import Stock
 from inventory.pricing import bulk_discount

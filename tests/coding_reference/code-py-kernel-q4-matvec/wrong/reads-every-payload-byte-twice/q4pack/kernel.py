@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """The streaming matrix-vector kernel: straight from the packed bytes, one weight at a time."""
 from .fixed import round_shift, sat16, sat32
 from .format import BLOCK, BLOCK_BYTES, HEADER_BYTES, check_args

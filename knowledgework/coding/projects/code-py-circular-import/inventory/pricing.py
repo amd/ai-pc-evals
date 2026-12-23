@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """Everything about prices: rounding, bulk discounts, shipping and order totals."""
 from fractions import Fraction
 

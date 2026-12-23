@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """The ``kv`` command. ``main(argv)`` runs one command and returns the exit status."""
 import argparse
 import sys

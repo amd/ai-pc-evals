@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """What the shop sells and how much of it is on the shelf."""
 from dataclasses import dataclass
 

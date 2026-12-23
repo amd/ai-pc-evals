@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 // Tests for the threshold kernels: prints PASS/FAIL per test and DONE <count> at the end.
 #include "threshold.h"
 

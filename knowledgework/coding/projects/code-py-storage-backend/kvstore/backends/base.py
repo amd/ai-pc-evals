@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """What every storage backend offers. Keys and values are text."""
 from abc import ABC, abstractmethod
 

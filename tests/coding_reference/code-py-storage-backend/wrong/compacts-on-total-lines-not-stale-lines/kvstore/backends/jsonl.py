@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """A backend that keeps its data in a file: an append-only log of JSON lines, compacted now and then."""
 import json
 import os
