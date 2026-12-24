@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """A bit-exact model of the accelerator's 4-bit weight format and its matrix-vector kernel."""
 from .fixed import INT16_MAX, INT16_MIN, INT32_MAX, INT32_MIN, round_shift, sat16, sat32
 from .format import BLOCK, BLOCK_BYTES, HEADER_BYTES, PAYLOAD_BYTES, blocks_per_row, pack, packed_size, unpack_all

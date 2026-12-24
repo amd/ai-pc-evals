@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """Turning a real-valued scale into the whole numbers the kernels use."""
 from fractions import Fraction
 

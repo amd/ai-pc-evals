@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """The int8 3x3 convolution kernel: the untiled reference and the part one compute tile runs."""
 
 

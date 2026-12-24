@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """Fixed-point RMSNorm, one line at a time.
 
 The README's "The fixed-point kernel" spells out the arithmetic step by step.

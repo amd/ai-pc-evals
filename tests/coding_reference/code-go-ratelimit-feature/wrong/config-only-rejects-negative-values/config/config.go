@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 // Package config holds the settings of the request guard.
 package config
 

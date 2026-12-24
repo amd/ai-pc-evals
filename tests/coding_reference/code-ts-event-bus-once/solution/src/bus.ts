@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 import type { EventMap, Listener, Unsubscribe, WildcardListener } from "./types.ts";
 
 const WILDCARD = "*";

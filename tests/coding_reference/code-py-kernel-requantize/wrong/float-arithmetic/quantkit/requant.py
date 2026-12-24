@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """Requantization: scaling a 32-bit accumulator down to an int8 output.
 
 The README spells out the arithmetic step by step.

@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """Integer-only building blocks for an int8 quantized pipeline."""
 from .layers import dense_int8
 from .params import quantize_multiplier

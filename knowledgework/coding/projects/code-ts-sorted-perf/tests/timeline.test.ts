@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Timeline } from "../src/timeline.ts";

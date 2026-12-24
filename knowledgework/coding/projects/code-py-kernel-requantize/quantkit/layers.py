@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """Layers built from the integer kernels."""
 from .requant import requantize_line
 from .sat import in_int32

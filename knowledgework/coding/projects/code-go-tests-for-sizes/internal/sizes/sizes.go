@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 // Package sizes reads sizes the way people type them and writes them the way the reports show them. The
 // README has the rules.
 package sizes

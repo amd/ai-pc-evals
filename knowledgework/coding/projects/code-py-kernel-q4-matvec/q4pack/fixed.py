@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """Fixed-point helpers shared by the reference and the kernel."""
 
 INT16_MIN, INT16_MAX = -(1 << 15), (1 << 15) - 1

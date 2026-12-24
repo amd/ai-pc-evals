@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 #ifndef THRESHKERN_VEC16_H
 #define THRESHKERN_VEC16_H
 

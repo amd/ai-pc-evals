@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """Deduplicate, group and join lists of records.
 
 A record can be anything; a *key function* takes a record and returns its key. Keys are hashable, and two keys

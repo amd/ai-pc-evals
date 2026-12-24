@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 // Package reader follows a ring.Log: each Poll hands over the lines appended since the one before.
 package reader
 

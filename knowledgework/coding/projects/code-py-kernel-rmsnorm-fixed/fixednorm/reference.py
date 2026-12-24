@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """The floating-point RMSNorm the model was trained with. For tolerance checks only: the device has no floats."""
 import math
 

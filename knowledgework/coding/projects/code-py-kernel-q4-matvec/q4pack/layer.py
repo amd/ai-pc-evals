@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """A projection layer: packed weights plus the output shift, run through the streaming kernel."""
 from .format import packed_size
 from .kernel import matvec_q4

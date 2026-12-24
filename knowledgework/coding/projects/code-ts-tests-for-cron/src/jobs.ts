@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 /** One scheduled job: a name, when it runs (a cron expression) and the command it runs. */
 export interface Job {
   name: string;

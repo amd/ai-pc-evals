@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 package ring
 
 // slot returns the place in msgs of the line that is offset lines after the oldest one held.

@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """Moving pixels between the full image and one tile's buffer."""
 from .tiles import HALO
 

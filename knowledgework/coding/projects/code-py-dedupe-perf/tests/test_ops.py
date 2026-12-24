@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 from records import attach, dedupe, group_by
 
 ROWS = [{"id": 7, "city": "Oslo"}, {"id": 3, "city": "Rome"}, {"id": 7, "city": "Bergen"}]

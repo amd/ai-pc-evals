@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 import { daysInMonth, weekday } from "./calendar.ts";
 import type { Schedule } from "./parse.ts";
 

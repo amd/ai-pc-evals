@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """A least-recently-used cache with a fixed capacity and a clock that can be replaced in tests."""
 import time
 from collections import OrderedDict

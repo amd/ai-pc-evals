@@ -1,3 +1,5 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
 """Turn the text of an environment variable into the type a setting has in the defaults."""
 from layerconf.errors import ConfigError
 

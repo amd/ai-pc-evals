@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 import { insertSorted, intersectSorted, rank, uniqueSorted } from "./sorted.ts";
 import type { Compare } from "./sorted.ts";
 

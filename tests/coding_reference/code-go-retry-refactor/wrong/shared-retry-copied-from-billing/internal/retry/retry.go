@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 // Package retry repeats a request that failed for a reason that may go away. The README has the rules.
 package retry
 

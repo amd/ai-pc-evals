@@ -1,3 +1,6 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
 // Package transport is what the clients fetch through: the shop's HTTP API in production, a fake in tests.
 package transport
 
