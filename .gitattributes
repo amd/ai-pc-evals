@@ -20,3 +20,9 @@ knowledgework/coding/** text eol=lf
 tests/coding_reference/** text eol=lf
 # An upstream fix as a patch: applied byte for byte.
 tests/coding_reference/**/*.patch -text
+# Keep the public Windows practice inputs identical on machines with different Git settings.
+docs/cua-windows/**/*.json text eol=lf
+docs/cua-windows/prompts/** text eol=lf
+docs/cua-windows/corpus/** -text
+# iCalendar content lines end in CRLF.
+docs/cua-windows/corpus/workshop/*.ics whitespace=cr-at-eol
