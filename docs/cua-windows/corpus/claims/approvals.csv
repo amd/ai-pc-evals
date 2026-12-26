@@ -1,0 +1,7 @@
+office,receipt,decision
+East,train.txt,pending
+West,lunch.txt,rejected
+East,receipt.txt,approved
+West,receipt.txt,approved
+West,parking.txt,approved
+East,cab.txt,approved
